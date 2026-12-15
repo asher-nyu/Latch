@@ -14,5 +14,5 @@ trap 'rm -r "$work"' EXIT
          /^}/ { emit=0 }' Shared/Vault.swift App/LatchApp.swift
     cat App/LoginDetail.swift Tests/LibraryTests.swift
 } > "$work/LibraryTests.swift"
-swiftc -D LATCH_LIBRARY_TESTS Shared/Site.swift "$work/LibraryTests.swift" -o "$work/library-tests"
+swiftc -D LATCH_LIBRARY_TESTS Shared/Site.swift App/SiteIcon.swift "$work/LibraryTests.swift" -o "$work/library-tests"
 "$work/library-tests"

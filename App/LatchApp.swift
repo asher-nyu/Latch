@@ -7,64 +7,85 @@ import UniformTypeIdentifiers
 struct LatchApp: App {
     @StateObject private var updates = AppUpdates()
     @Environment(\.scenePhase) private var phase
-    @State private var automaticSaving: Bool?
+    @State private var automaticSaving = SavePreference.defaultChoice
+    @State private var state: SetupState = .loading
     @State private var changingPreference = false
+    @State private var preferenceError: String?
+
+    private enum SetupState { case loading, choosing, ready, unavailable }
+
+    private var updateBinding: Binding<Bool> {
+        Binding(get: { updates.automatic }, set: updates.setAutomatic)
+    }
+
+    private var saveBinding: Binding<Bool> {
+        Binding(get: { automaticSaving }, set: { enabled in
+            if state == .choosing { automaticSaving = enabled }
+            else if state == .ready && automaticSaving != enabled { saveChoice(enabled) }
+        })
+    }
 
     var body: some Scene {
         Window("Latch", id: "main") {
-            LibraryView()
-                .frame(minWidth: 674, minHeight: 436)
+            Group {
+                switch state {
+                case .loading:
+                    ProgressView().controlSize(.small)
+                case .choosing:
+                    LatchSetup(automaticSaving: saveBinding, automaticUpdates: updateBinding) {
+                        saveChoice(automaticSaving)
+                    }
+                    .disabled(changingPreference)
+                case .ready, .unavailable:
+                    LibraryView()
+                }
+            }
+            .frame(minWidth: 674, maxWidth: .infinity, minHeight: 436, maxHeight: .infinity)
+            .task { if state == .loading { await readPreference() } }
+            .onChange(of: phase) { _, newPhase in
+                if newPhase == .active && state == .unavailable { Task { await readPreference() } }
+            }
+            .alert("Latch", isPresented: Binding(get: { preferenceError != nil },
+                                                 set: { if !$0 { preferenceError = nil } })) {
+                Button("OK") { preferenceError = nil }
+            } message: { Text(preferenceError ?? "") }
         }
         .defaultSize(width: 820, height: 526)
         .windowResizability(.contentMinSize)
-        .onChange(of: phase, initial: true) { _, phase in
-            if phase == .active && !changingPreference { refreshPreference() }
-        }
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…", action: updates.check)
                     .disabled(!updates.canCheck)
-                Toggle("Automatically Update Latch", isOn: Binding(
-                    get: { updates.automatic }, set: updates.setAutomatic
-                ))
-                Toggle("Automatically Save Logins", isOn: Binding(
-                    get: { automaticSaving == true }, set: changeAutomaticSaving
-                ))
-                .disabled(automaticSaving == nil || changingPreference)
+                Toggle("Automatically Update Latch", isOn: updateBinding)
+                Toggle("Automatically Save Logins", isOn: saveBinding)
+                    .disabled(state == .loading || state == .unavailable || changingPreference)
             }
         }
     }
 
-    private func changeAutomaticSaving(_ enabled: Bool) {
-        guard !changingPreference, let automaticSaving, enabled != automaticSaving else { return }
-        if enabled {
-            let alert = NSAlert()
-            alert.messageText = "Save logins automatically?"
-            alert.informativeText = "For a single account, Latch will save and update usernames and passwords in this Mac’s Keychain without asking each time. This includes private windows where you allow Latch. You can turn this off in the Latch menu."
-            alert.addButton(withTitle: "Turn On")
-            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+    @MainActor private func readPreference() async {
+        do {
+            let choice = try await Task.detached { try SavePreference.shared.savedChoice() }.value
+            automaticSaving = choice ?? SavePreference.defaultChoice
+            state = choice == nil ? .choosing : .ready
+        } catch {
+            automaticSaving = false
+            state = .unavailable
+            preferenceError = error.localizedDescription
         }
-        refreshPreference(setting: enabled)
     }
 
-    private func refreshPreference(setting enabled: Bool? = nil) {
+    private func saveChoice(_ enabled: Bool) {
+        guard !changingPreference else { return }
         changingPreference = true
         Task {
             defer { changingPreference = false }
             do {
-                automaticSaving = try await Task.detached {
-                    if let enabled {
-                        try SavePreference.shared.setEnabled(enabled)
-                        return enabled
-                    }
-                    return try SavePreference.shared.read()
-                }.value
-            } catch {
-                if enabled == nil { automaticSaving = nil }
-                else { NSAlert(error: error).runModal() }
-            }
+                try await Task.detached { try SavePreference.shared.setEnabled(enabled) }.value
+                automaticSaving = enabled
+                state = .ready
+            } catch { preferenceError = error.localizedDescription }
         }
     }
 }
@@ -90,16 +111,22 @@ struct AccountRow: Identifiable {
     let login: Login?
     var id: AccountID { AccountID(origin: site.origin, username: login?.username) }
     var host: String { Site.label(site.origin) }
+    var isPinned: Bool {
+        guard let login else { return false }
+        return site.pinnedAccounts?.contains(login.username) == true
+    }
+    var pinActionTitle: String { isPinned ? "Unpin Login" : "Pin Login" }
 
     static func rows(for sites: [SiteLogins], search: String) -> [AccountRow] {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return sites.flatMap { site -> [AccountRow] in
+        let matches = sites.flatMap { site -> [AccountRow] in
             let match = term.isEmpty || site.origin.localizedCaseInsensitiveContains(term)
             if site.logins.isEmpty { return match ? [AccountRow(site: site, login: nil)] : [] }
             return site.logins.filter { match || $0.username.localizedCaseInsensitiveContains(term) }
                 .sorted { $0.username.localizedStandardCompare($1.username) == .orderedAscending }
                 .map { AccountRow(site: site, login: $0) }
         }
+        return matches.filter(\.isPinned) + matches.filter { !$0.isPinned }
     }
 }
 
@@ -130,11 +157,22 @@ private struct LibraryView: View {
                             .font(.callout).lineLimit(1).truncationMode(.middle).privacySensitive()
                     }
                     Spacer(minLength: 0)
+                    if row.isPinned {
+                        Image(systemName: "pin.fill").font(.callout)
+                            .foregroundStyle(.secondary).accessibilityLabel("Pinned")
+                    }
                     if row.site.paused && row.login != nil {
                         Image(systemName: "pause.circle").foregroundStyle(.secondary).accessibilityLabel("Paused")
                     }
                 }
                 .padding(.vertical, 5)
+                .contextMenu {
+                    if row.login != nil {
+                        Button(row.pinActionTitle, systemImage: row.isPinned ? "pin.slash" : "pin") {
+                            togglePin(row)
+                        }
+                    }
+                }
                 .tag(row.id)
             }
             .overlay {
@@ -165,6 +203,8 @@ private struct LibraryView: View {
                             try Vault.shared.clearHistory(for: row.site.origin, login: login)
                             reload()
                         } catch { issue = error.localizedDescription }
+                    }, togglePin: {
+                        togglePin(row)
                     }, setWWWAccess: { enabled in
                         guard let login = row.login else { return }
                         do {
@@ -194,17 +234,10 @@ private struct LibraryView: View {
             .frame(minWidth: 405, maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem(placement: .automatic) {
-                    if enabled == false {
-                        Button("Set Up in Safari", systemImage: "safari", action: openSettings)
-                            .labelStyle(.titleAndIcon)
-                    } else {
-                        Button("Safari Settings", systemImage: "safari", action: openSettings)
-                            .help("Safari Extension Settings")
-                    }
+                    SafariSettingsButton(needsSetup: enabled == false, action: openSettings)
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button("Import File…", systemImage: "square.and.arrow.down") { filePicker = true }
-                        .help("Import a CSV File").keyboardShortcut("i", modifiers: [.command, .shift])
+                    ImportFileButton { filePicker = true }
                     Button("Add Login", systemImage: "plus") { editor = Editor() }
                         .help("Add Login").keyboardShortcut("n")
                 }
@@ -279,6 +312,14 @@ private struct LibraryView: View {
                 issue = error.localizedDescription
             }
         }
+    }
+
+    private func togglePin(_ row: AccountRow) {
+        guard let login = row.login else { return }
+        do {
+            try Vault.shared.setPinned(!row.isPinned, for: row.site.origin, username: login.username)
+            reload()
+        } catch { issue = error.localizedDescription }
     }
 
     private func update(_ origin: String, _ edit: (inout SiteLogins) throws -> Void) {

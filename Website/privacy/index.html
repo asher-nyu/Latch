@@ -28,7 +28,7 @@
     <p class="lead">Latch stores saved logins in your Mac’s Keychain. You choose which websites it can access and which logins to keep.</p>
     <section>
       <h2>What stays on your Mac</h2>
-      <p>Latch stores the HTTPS hostname and port, username, optional password and site preferences in Keychain. These preferences include your default account and any sites paused in earlier versions. The Latch app, its Safari extension and its optional macOS password provider share access to these items.</p>
+      <p>Latch stores the HTTPS hostname and port, username, optional password and site preferences in Keychain. These preferences include pinned logins, your default account and any sites paused in earlier versions. The Latch app, its Safari extension and its optional macOS password provider share access to these items.</p>
       <p>Starting in 1.0.1, Latch keeps up to 10 previous passwords per login, including passwords you remove. It records save and replacement dates when known. Entries saved in Latch 1.0 may lack a save date. You can choose <strong>Clear History…</strong> without deleting the current login.</p>
       <p>Latch doesn’t sync these items with other devices or Apple Passwords. There’s no Latch account or remote vault.</p>
     </section>
@@ -41,8 +41,13 @@
       <p>When a form sends your login to another website, Latch skips saving. By default, it leaves the form blank without prompting on page load. You can still type and submit it yourself. For eligible forms, open the Latch key in Safari’s toolbar to approve autofill for one login on that exact page and HTTPS destination. Latch keeps this permission in Keychain until you revoke it, replace it or delete that login.</p>
       <p>When Latch fills a field, <strong>the website can read its contents immediately</strong>, before you sign in. Allow access only on sites you trust. Latch never submits the form.</p>
       <p>After you submit a supported form, Latch briefly holds the login in memory to match a password step or save the entry. Latch doesn’t keep a browsing history.</p>
-      <p>Starting in 1.0.4, <strong>Latch → Automatically Save Logins</strong> lets you opt in once per Mac. It’s off by default. When enabled, Latch saves or updates a login in Keychain without asking each time you submit a supported form that identifies a single account. Different usernames stay separate. Latch can’t verify that a sign-in succeeded. You can edit or delete a saved login and turn off automatic saving at any time.</p>
+      <p>Starting in 1.0.5, <strong>Automatically Save Logins</strong> is selected by default during setup. Review the choices and select <strong>Continue</strong> to apply them. You can change this setting in the Latch menu. When enabled, Latch saves or updates a login in Keychain without asking each time you submit a supported form that identifies a single account. Different usernames stay separate. Latch can’t verify that a sign-in succeeded. You can edit or delete a saved login and turn off automatic saving at any time.</p>
       <p><strong>Automatic saving also applies in Private Browsing</strong> if you grant Latch access to private windows and the website in Safari. Both kinds of windows use the same Keychain. Closing a private window leaves saved logins on your Mac.</p>
+    </section>
+    <section>
+      <h2>Website icons</h2>
+      <p>Starting in 1.0.7, Latch automatically requests icons directly from the saved HTTPS host when it displays a login, even if you previously turned icons off. If the usual icon paths don’t work, it can read the first 64 KB of the site’s home page as text to find icon links. Latch only follows links on that same host and port.</p>
+      <p>The website can see your IP address and when Latch requested the icon. These requests include no saved login details, Safari cookies or sign-in page addresses. Latch keeps icons in memory temporarily and displays a letter if it can’t load an icon.</p>
     </section>
     <section>
       <h2>Copying passwords</h2>

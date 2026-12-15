@@ -1,23 +1,6 @@
 import SwiftUI
 import AppKit
 
-struct SiteMark: View {
-    let host: String
-    let size: CGFloat
-    private var color: Color {
-        let palette: [Color] = [.indigo, .blue, .teal, .purple, .orange, .pink]
-        return palette[host.utf8.reduce(0) { ($0 * 31 + Int($1)) % palette.count }]
-    }
-    var body: some View {
-        Text(String(host.hasPrefix("www.") ? host.dropFirst(4).prefix(1) : host.prefix(1)).uppercased())
-            .font(.system(size: size * 0.51, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(color.gradient, in: .rect(cornerRadius: size * 0.27))
-            .accessibilityHidden(true)
-    }
-}
-
 struct LoginDetail: View {
     let row: AccountRow
     let edit: () -> Void
@@ -25,6 +8,7 @@ struct LoginDetail: View {
     let resume: () -> Void
     let changeDefault: () -> Void
     let clearHistory: () -> Void
+    let togglePin: () -> Void
     var setWWWAccess: ((Bool) -> Void)? = nil
     var revokeForm: (() -> Void)? = nil
     @State private var expanded = false
@@ -46,6 +30,11 @@ struct LoginDetail: View {
                     }
                     Spacer(minLength: 0)
                     if row.login != nil {
+                        Button(row.pinActionTitle, systemImage: row.isPinned ? "pin.fill" : "pin", action: togglePin)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(row.isPinned ? Color.accentColor : Color.secondary)
+                            .help(row.pinActionTitle)
                         Button("Edit", action: edit)
                         Menu("More", systemImage: "ellipsis.circle") {
                             if let other = Site.wwwCounterpart(row.site.origin), let login = row.login,

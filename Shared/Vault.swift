@@ -72,6 +72,8 @@ struct SiteLogins: Codable, Identifiable, Equatable {
     var logins: [Login] = []
     var paused = false
     var preferred: String?
+    // The library order is independent of the default account used by Safari.
+    var pinnedAccounts: Set<String>?
     var exactOnlyAccounts: Set<String>?
     var approvedForms: [String: Site.FormRoute]?
 
@@ -194,6 +196,15 @@ struct Vault {
         }
     }
 
+    func setPinned(_ pinned: Bool, for origin: String, username: String) throws {
+        try update(origin) { record in
+            guard record.logins.contains(where: { $0.username == username }) else { throw VaultError.missing }
+            var names = record.pinnedAccounts ?? []
+            if pinned { names.insert(username) } else { names.remove(username) }
+            record.pinnedAccounts = names.isEmpty ? nil : names
+        }
+    }
+
     func setWWWAccess(_ enabled: Bool, for origin: String, username: String) throws {
         guard Site.wwwCounterpart(origin) != nil else { throw VaultError.invalid }
         try update(origin) { record in
@@ -259,6 +270,10 @@ struct Vault {
         guard item.origin == origin else { throw VaultError.unreadable }
         try edit(&item)
         if !item.logins.contains(where: { $0.username == item.preferred }) { item.preferred = nil }
+        if let pins = item.pinnedAccounts {
+            let remaining = pins.intersection(item.logins.map(\.username))
+            item.pinnedAccounts = remaining.isEmpty ? nil : remaining
+        }
         if let restricted = item.exactOnlyAccounts {
             let remaining = restricted.intersection(item.logins.map(\.username))
             item.exactOnlyAccounts = remaining.isEmpty ? nil : remaining

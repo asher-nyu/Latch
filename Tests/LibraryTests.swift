@@ -5,7 +5,7 @@ import SwiftUI
 /// See run-library-tests.sh. Only synthetic records are passed to this view.
 private extension LoginDetail {
     init(fixture row: AccountRow, showHistory: Bool) {
-        self.init(row: row, edit: {}, delete: {}, resume: {}, changeDefault: {}, clearHistory: {})
+        self.init(row: row, edit: {}, delete: {}, resume: {}, changeDefault: {}, clearHistory: {}, togglePin: {})
         _expanded = State(initialValue: showHistory)
     }
 }
@@ -15,9 +15,10 @@ enum LibraryTests {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         checkSearch()
+        checkPinnedOrder()
         checkPasteboard()
         try checkDetail()
-        print("Search, clipboard expiry and masked login detail checks passed.")
+        print("Search, pinned login order, clipboard expiry and masked login detail checks passed.")
     }
 
     private static func checkSearch() {
@@ -36,6 +37,30 @@ enum LibraryTests {
         precondition(search("hidden-fixture").isEmpty, "Passwords must not be searchable")
         precondition(AccountRow.rows(for: [fixture("example").site], search: "first-example").isEmpty,
                      "Previous passwords must not be searchable")
+    }
+
+    private static func checkPinnedOrder() {
+        let first = Login(username: "alex", password: "fixture")
+        let second = Login(username: "zoe", password: nil)
+        var mail = SiteLogins(origin: "https://mail.example.test", logins: [second, first],
+                              preferred: first.username, pinnedAccounts: [second.username])
+        var work = SiteLogins(origin: "https://work.example.test", logins: [first, second],
+                              pinnedAccounts: [first.username])
+        func rows(_ term: String) -> [AccountRow] {
+            AccountRow.rows(for: [mail, work], search: term)
+        }
+        let initial = rows("")
+        precondition(initial.map(\.host) == ["mail.example.test", "work.example.test",
+                                            "mail.example.test", "work.example.test"])
+        precondition(initial.compactMap(\.login) == [second, first, first, second])
+        precondition(initial.map(\.isPinned) == [true, true, false, false])
+        precondition(initial.map(\.pinActionTitle) == ["Unpin Login", "Unpin Login", "Pin Login", "Pin Login"])
+        precondition(rows(" ALEX ").map(\.id) == [initial[1].id, initial[2].id])
+        precondition(rows("example").map(\.id) == initial.map(\.id))
+        precondition(mail.match(username: nil) == first && work.match(username: nil) == nil)
+        mail.pinnedAccounts = nil
+        work.pinnedAccounts = nil
+        precondition(rows("").map(\.id) == [initial[2].id, initial[0].id, initial[1].id, initial[3].id])
     }
 
     private static func checkPasteboard() {
@@ -85,10 +110,15 @@ enum LibraryTests {
 
     private static func checkDetail() throws {
         let row = fixture("example")
+        var pinnedSite = row.site
+        pinnedSite.pinnedAccounts = [row.login!.username]
+        let pinned = AccountRow(site: pinnedSite, login: row.login)
         let differentSecrets = fixture("another-test-password-with-a-different-length")
         let output = ProcessInfo.processInfo.environment["LATCH_PREVIEW_DIR"]
         for scheme in [ColorScheme.light, .dark] {
             let expanded = render(row, scheme: scheme, showHistory: true)
+            let pinnedDetail = render(pinned, scheme: scheme, showHistory: true)
+            precondition(expanded != pinnedDetail, "Pin state should be visible")
             precondition(expanded != render(row, scheme: scheme, showHistory: false), "History did not expand")
             precondition(expanded == render(differentSecrets, scheme: scheme, showHistory: true),
                          "A masked field reveals its contents or length")
@@ -96,6 +126,8 @@ enum LibraryTests {
                 let name = scheme == .light ? "login-light.png" : "login-dark.png"
                 let url = URL(fileURLWithPath: output, isDirectory: true).appendingPathComponent(name)
                 try expanded.write(to: url, options: .atomic)
+                try pinnedDetail.write(to: url.deletingLastPathComponent().appendingPathComponent("pinned-" + name),
+                                       options: .atomic)
             }
         }
     }

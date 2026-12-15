@@ -29,7 +29,8 @@
       <h2>Set up Latch in Safari</h2>
       <ol>
         <!--release--><li>On a Mac running macOS 26 or later, <a href="/downloads/Latch.dmg" download>download Latch</a>. Open the disk image, drag Latch into Applications, then open the app from there.</li><!--/release--><!--preview <li>Latch is being prepared for direct download. It will require macOS 26 or later. Once available, open the disk image and drag Latch into Applications.</li> -->
-        <li>Choose <strong>Set Up in Safari</strong>. In Safari Settings, select <strong>Extensions</strong> and turn on Latch.</li>
+        <li>If you see <strong>Set up Latch</strong>, review the options and choose <strong>Continue</strong>.</li>
+        <li>Click the Safari compass in the Latch toolbar. In Safari Settings, select <strong>Extensions</strong> and turn on Latch.</li>
         <li>Open the sign-in page you want to use. Choose the Latch key in Safari’s toolbar and allow access to this website. A site can read any text filled into its form, even before you sign in.</li>
       </ol>
       <p>Private Browsing needs separate permission. To use Latch in private windows, allow it there under Safari Settings → Extensions → Latch. Website permissions still apply, and both kinds of windows use the same saved logins.</p>
@@ -42,7 +43,7 @@
       <h2>Common questions</h2>
       <details id="automatic-saving">
         <summary>Can Latch save logins without asking each time?</summary>
-        <p>Yes. In Latch 1.0.4 or later, open the Mac app, choose <strong>Latch → Automatically Save Logins</strong> and confirm <strong>Turn On</strong>. It’s off by default. You only need to enable it once per Mac. Choose the same menu item to turn it off.</p>
+        <p>Yes. Starting in 1.0.5, <strong>Automatically Save Logins</strong> starts on in setup. Choose <strong>Continue</strong> to apply your choices. If an earlier version has no saved preference, you’ll see setup once. You can turn automatic saving on or off in the Latch menu.</p>
         <p>When you submit a supported form and Latch can identify a single account, it saves or updates that login in Keychain. This also applies in Private Browsing wherever you allow Latch access. Saved entries remain after you close the private window.</p>
         <p>A brief checkmark on the toolbar key means Latch saved the login. An exclamation point means the save failed. Latch can’t verify that the site accepted your password. If you mistyped it, open the entry in Latch to edit or delete it.</p>
       </details>
@@ -72,6 +73,14 @@
         <p>If a work portal sends you to a different host, such as your organization’s Okta site, allow access there and save a separate login. Check the site shown in each prompt. If the username in the prompt is blank, enter it before saving.</p>
       </details>
       <details>
+        <summary>How do I pin a login?</summary>
+        <p>Click the pin beside <strong>Edit</strong> or right-click the login in the sidebar and choose <strong>Pin Login</strong>. Pinned logins appear first, even in search results. Pinning doesn’t change which account Safari fills. Click the pin again to unpin.</p>
+      </details>
+      <details>
+        <summary>Why do some logins show a letter?</summary>
+        <p>Latch automatically requests icons from saved websites as you view your logins. A letter appears while the icon loads, when the Mac is offline or when the site has no suitable icon.</p>
+      </details>
+      <details>
         <summary>How do I switch accounts?</summary>
         <p>Latch keeps different usernames separate, even with automatic saving on. If there’s no unique match or default for a site with several accounts, Latch asks you to choose one.</p>
         <p>To switch, clear any text you typed, open the Latch key in Safari’s toolbar and click a username. Latch fills the fields and leaves you in control of signing in. To choose which account fills automatically, open the login’s options menu in the Mac app and select <strong>Use by Default</strong>. The account list will show <strong>Default</strong> beside that username. Choose <strong>Ask Each Time</strong> to clear the default.</p>
@@ -87,7 +96,7 @@
       </details>
       <details>
         <summary>Can I import a CSV file?</summary>
-        <p>Choose <strong>Import File…</strong> in Latch and select a UTF-8 CSV up to 16 MB with URL, Username and Password columns. Review the HTTPS logins, select the ones you want and choose <strong>Import</strong>. Existing entries stay unchanged. Delete the CSV immediately afterward because it contains readable passwords.</p>
+        <p>Click the document icon with the right-pointing arrow in the toolbar or press <strong>Shift-Command-I</strong>. Select a UTF-8 CSV up to 16 MB with URL, Username and Password columns. Review the HTTPS logins, select the ones you want and choose <strong>Import</strong>. Existing entries stay unchanged. Delete the CSV immediately afterward because it contains readable passwords.</p>
       </details>
       <details>
         <summary>How do I stop autofill on one website?</summary>

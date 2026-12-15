@@ -13,3 +13,6 @@ swiftc Shared/Site.swift Shared/Vault.swift Extension/SignInFlow.swift Tests/Sig
 "$tempdir/flow"
 sh Tests/run-library-tests.sh
 sh Tests/run-account-menu-tests.sh
+sh Tests/run-site-icon-tests.sh
+swiftc -D LATCH_SETUP_TESTS Shared/SavePreference.swift App/LatchSetup.swift Tests/SetupTests.swift -o "$tempdir/setup"
+"$tempdir/setup"

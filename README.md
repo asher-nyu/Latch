@@ -4,16 +4,16 @@ Latch fills saved usernames and passwords on sign-in pages in Safari for Mac. Yo
 
 ## Get started
 
-1. Open Latch from Applications and choose **Set Up in Safari**. Turn on **Latch** in Safari Settings → Extensions.
+1. Open Latch from Applications. If setup appears, review the options and click **Continue**. Click the Safari compass in the Latch toolbar. Turn on **Latch** in Safari Settings → Extensions.
 2. On a sign-in page you trust, use the Latch toolbar key to allow website access. A site can read filled values before you submit. Private Browsing needs separate permission in Safari’s extension settings.
 3. Choose **Add Login** in Latch or sign in on the site. If a toolbar prompt appears, check the website and username, then choose **Save**, **Update** or **Not Now**.
 4. Return to the site. Latch fills empty, visible fields and leaves submission to you. If several accounts are saved and there’s no unique match or default, Latch asks you to choose one. To set a default, select **Use by Default** in the login’s options menu.
 
 ## Automatic saving
 
-Starting in 1.0.4, choose **Latch → Automatically Save Logins** and confirm **Turn On** once per Mac. It’s off by default. When you submit a supported form and Latch can identify a single account, it saves or updates that login in this Mac’s Keychain without asking each time. Different usernames stay separate. This also applies in Private Browsing where you’ve allowed access.
+Starting in 1.0.5, **Automatically Save Logins** and **Automatically Update Latch** start on in setup. Confirm your choices with **Continue**. If 1.0.4 left no saved choice, Latch shows setup once. When you submit a supported form and Latch can identify a single account, it saves or updates that login in this Mac’s Keychain without asking each time. Different usernames stay separate. This also applies in Private Browsing where you’ve allowed access.
 
-The toolbar key briefly shows a checkmark when Latch saves the login. An exclamation point means the save failed. Latch can’t tell whether the site accepted your password. You can edit or delete an incorrect entry in Latch. Choose the same menu item again to turn off automatic saving.
+The toolbar key briefly shows a checkmark when Latch saves the login. An exclamation point means the save failed. Latch can’t tell whether the site accepted your password. You can edit or delete an incorrect entry in Latch. Change **Latch → Automatically Save Logins** at any time.
 
 ## Two-step sign-in
 
@@ -37,6 +37,10 @@ If a form sends your login to a different website, Latch leaves it blank by defa
 
 ## Managing logins
 
+Click the pin beside **Edit** or right-click a sidebar entry and choose **Pin Login**. Pinned entries appear first in the library and in search results. Pins are independent of your autofill default.
+
+Starting in 1.0.7, the app automatically requests icons directly from each visible login’s HTTPS host, even if you previously turned icons off. If standard paths fail, it checks up to 64 KB of the home page for icon links on the same origin. Requests reveal your IP address to the site and omit cookies and login details. Latch caches icons in memory and shows a letter while an icon loads or if one is unavailable.
+
 Search by website or username. Click the username or password to copy it, or click the eye to show a password for up to 15 seconds. Latch marks copied passwords as concealed and local to this Mac. While running, it clears them after 60 seconds if the clipboard hasn’t changed. Copied usernames have no timer.
 
 Starting in 1.0.1, Latch keeps up to 10 previous passwords per login in **Password History**. Replacing a password or choosing **Remove current password** moves the old one there. The current password shows its save date when available. Logins saved in 1.0 may have no date. History shows when each password was replaced. **Clear History…** keeps the current login. Deleting a login also deletes its history.
@@ -45,7 +49,7 @@ The app, Safari extension and optional macOS password provider share Latch’s K
 
 ## Import a CSV file
 
-Choose **Import File…** and select a UTF-8 CSV up to 16 MB with URL, Username and Password columns. Review the HTTPS logins, select the ones to add and choose **Import**. Existing entries stay unchanged. Keep the file private and delete it immediately afterward because it contains readable passwords.
+Click the document icon with the right-pointing arrow in the toolbar or press **Shift-Command-I**. Select a UTF-8 CSV up to 16 MB with URL, Username and Password columns. Review the HTTPS logins, select the ones to add and choose **Import**. Existing entries stay unchanged. Keep the file private and delete it immediately afterward because it contains readable passwords.
 
 ## Local Setup
 

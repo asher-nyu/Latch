@@ -37,7 +37,9 @@ enum VaultTests {
 
         switch phase {
         case "opt-in":
-            try check(!preference.read(), "automatic saving defaults to off")
+            try check(preference.savedChoice() == nil, "first setup has no stored choice")
+            try check(SavePreference.defaultChoice, "automatic saving starts checked")
+            try check(!preference.isEnabled, "no background saving before setup")
             let badFlag: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrAccessGroup as String: group,
@@ -51,21 +53,22 @@ enum VaultTests {
             try check(SecItemAdd(badFlag as CFDictionary, nil) == errSecSuccess, "malformed preference fixture")
             try check(!preference.isEnabled, "malformed preference cannot grant consent")
             try preference.setEnabled(true)
-            try check(preference.read(), "opt-in repairs malformed preference")
+            try check(preference.savedChoice() == true, "opt-in repairs malformed preference")
             try preference.setEnabled(false)
             try preference.setEnabled(true)
             try check(preference.isEnabled, "explicit opt-in")
             try check(vault.all().isEmpty, "preference stored outside login service")
         case "opt-isolation":
-            try check(!preference.read(), "separate access group cannot see opt-in")
+            try check(preference.savedChoice() == nil, "separate access group cannot see opt-in")
         case "opt-read":
-            try check(preference.read(), "Safari extension sees persistent opt-in")
+            try check(preference.savedChoice() == true, "Safari extension sees persistent opt-in")
         case "automatic":
             try testAutomaticSaving(vault, preference: preference)
         case "opt-out":
             try preference.setEnabled(false)
-            try check(!preference.read(), "opt-out removes the flag")
+            try check(preference.savedChoice() == false, "explicit opt-out is stored")
         case "opt-disabled":
+            try check(preference.savedChoice() == false, "extension distinguishes opt-out from first launch")
             try check(!preference.isEnabled, "extension sees opt-out")
         case "write":
             try check(vault.all().isEmpty, "new test service isn't empty")
@@ -74,8 +77,11 @@ enum VaultTests {
             let saved = try savedLogin(vault, first)
             try check(saved.password == original.password && saved.history.isEmpty, "first save")
             try check(saved.passwordChangedAt.map { $0 >= start && $0 <= Date() } == true, "first save date")
+            try vault.setPinned(true, for: first, username: saved.username)
+            try check(savedLogin(vault, first) == saved, "pinning preserves login, date and history")
             let sso = Login(username: "synthetic", password: nil)
             try vault.save(sso, for: second)
+            try check(vault.site(second).pinnedAccounts == nil, "matching username elsewhere remains unpinned")
             try check(vault.site(second).match(username: nil) == sso, "username-only SSO")
             try check(vault.site(first).match(username: "other") == nil, "wrong account")
             try check(vault.site(first + ":8443").logins.isEmpty, "port scope")
@@ -106,6 +112,7 @@ enum VaultTests {
             try check(vault.all().isEmpty, "different access group")
         case "share":
             try check(vault.all().count == 2, "cross-host sharing")
+            try check(vault.site(first).pinnedAccounts == [original.username], "pin survives relaunch")
             let saved = try savedLogin(vault, first)
             try check(saved.password == original.password && saved.passwordChangedAt != nil, "cross-host read")
             do {
@@ -122,6 +129,7 @@ enum VaultTests {
             } catch VaultError.changed {}
         case "check":
             let saved = try savedLogin(vault, first)
+            try check(vault.site(first).pinnedAccounts == [saved.username], "pin survives extension password edits")
             try check(saved.password == updated.password && saved.history.count == 1, "manual update")
             try check(saved.history.first?.password == original.password &&
                       saved.history.first?.replacedAt == saved.passwordChangedAt, "cross-host history")
@@ -134,6 +142,12 @@ enum VaultTests {
             try check(vault.site(first).match(username: nil) == nil, "ambiguous account")
             try vault.change(first) { $0.preferred = alternate.username }
             try check(vault.site(first).match(username: nil) == other, "preference")
+            try check(vault.site(first).pinnedAccounts == [saved.username], "changing default preserves pin")
+            try vault.setPinned(true, for: first, username: alternate.username)
+            try check(vault.site(first).pinnedAccounts == [saved.username, alternate.username], "two pins on one site")
+            try vault.setPinned(false, for: first, username: saved.username)
+            try check(vault.site(first).pinnedAccounts == [alternate.username], "unpin only one account")
+            try check(vault.site(first).match(username: nil) == other, "unpin preserves autofill default")
             do {
                 try vault.change(first) { snapshot in
                     try vault.change(first) { $0.paused = true }
@@ -148,6 +162,11 @@ enum VaultTests {
                 site.logins.removeAll { $0.username == alternate.username }
             }
             try check(vault.site(first).preferred == nil, "removed account preference")
+            try check(vault.site(first).pinnedAccounts == nil, "deleting pinned login removes its pin")
+            do {
+                try vault.setPinned(true, for: first, username: alternate.username)
+                throw Failure.check("stale pin action on deleted account")
+            } catch VaultError.missing {}
             try check(savedLogin(vault, first) == saved, "unrelated edits preserve history")
         case "unicode":
             let a = Login(username: "unicode", password: "test-é")
@@ -165,8 +184,17 @@ enum VaultTests {
         case "history":
             try testHistory(vault)
             try testWWWAccess(vault)
-        case "cleanup":
-            try preference.setEnabled(false)
+        case "cleanup", "cleanup-preference":
+            let testPreference: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccessGroup as String: group, kSecAttrService as String: preference.service,
+                kSecUseDataProtectionKeychain as String: true,
+                kSecAttrAccount as String: "automatically-save-logins"
+            ]
+            let result = SecItemDelete(testPreference as CFDictionary)
+            try check(result == errSecSuccess || result == errSecItemNotFound, "remove test preference")
+            try check(preference.savedChoice() == nil, "temporary preference removed")
+            if phase == "cleanup-preference" { break }
             for origin in [first, second, legacy, bare, www] {
                 try vault.change(origin) { site in
                     site.paused = false
@@ -244,6 +272,7 @@ enum VaultTests {
         try check(SecItemAdd(item as CFDictionary, nil) == errSecSuccess, "legacy fixture")
         let saved = try savedLogin(vault, legacy)
         try check(saved == original && saved.passwordChangedAt == nil && saved.history.isEmpty, "legacy login")
+        try check(vault.site(legacy).pinnedAccounts == nil, "legacy logins start unpinned")
         try check(vault.safariSite("https://www.example.org").match(username: saved.username) == saved,
                   "legacy login works on www without a migration")
         try vault.save(original, for: legacy, replacing: saved)
@@ -325,6 +354,7 @@ enum VaultTests {
         }
 
         try vault.save(identifier, for: bare)
+        try vault.setPinned(true, for: bare, username: name)
         try check(vault.safariSite(www).match(username: nil) == identifier, "www enabled by default")
         try check(vault.safariSite("https://www.login.example.test").logins.isEmpty, "unknown suffix stays exact")
         do {
@@ -357,6 +387,7 @@ enum VaultTests {
                   "www upgrade from username only")
         try vault.saveFromSafari(next, for: www, replacing: added)
         let changed = try savedLogin(vault, bare, username: name)
+        try check(vault.site(bare).pinnedAccounts == [name], "pin survives www password update")
         try check(changed.password == next.password && changed.history.map(\.password) == ["first-fixture"] &&
                   changed.history.first?.changedAt == added.passwordChangedAt &&
                   changed.history.first?.replacedAt == changed.passwordChangedAt, "www edit preserves source history")
@@ -395,6 +426,7 @@ enum VaultTests {
         try vault.change(bare) { $0.logins.removeAll { $0.username == name } }
         try vault.save(identifier, for: bare)
         try check(vault.safariSite(www).logins == [identifier], "deletion clears only that account's opt-out")
+        try check(vault.site(bare).pinnedAccounts == nil, "a recreated login does not inherit a deleted pin")
         try vault.change(bare) { $0.logins.removeAll() }
         try check(vault.safariSite(www).logins.isEmpty, "deleted source cannot fill")
         try rejectEdit(changed, "pending update recreated a deleted login")

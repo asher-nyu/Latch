@@ -96,7 +96,7 @@ def run_tests(root, preferences_only=False):
         for binary, phase in phases:
             subprocess.run([binary, token, phase], check=True, timeout=20)
     finally:
-        cleanup = "opt-out" if preferences_only else "cleanup"
+        cleanup = "cleanup-preference" if preferences_only else "cleanup"
         subprocess.run([app, token, cleanup], check=True, timeout=20)
         for role in ("App", "Extension", "DifferentGroup"):
             container = Path.home() / "Library/Containers" / (service + "." + role)

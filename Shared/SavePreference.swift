@@ -1,11 +1,13 @@
 import Foundation
 import Security
 
-/// A device-local opt-in shared by Latch and its Safari extension. This
+/// A device-local choice shared by Latch and its Safari extension. This
 /// service contains a single flag, separate from all saved login records.
 struct SavePreference: Sendable {
     static let shared = SavePreference(service: "com.asherbloom.Latch.preferences.v1")
+    static let defaultChoice = true
     private static let enabledValue = Data([1])
+    private static let disabledValue = Data([0])
     let service: String
 
     private func query() throws -> [String: Any] {
@@ -21,33 +23,30 @@ struct SavePreference: Sendable {
         ]
     }
 
-    // Never infer consent from a missing, unreadable or malformed flag.
-    var isEnabled: Bool { (try? read()) == true }
+    // The app presents the default during setup. The extension acts only on
+    // the saved choice, never on a missing, unreadable or malformed flag.
+    var isEnabled: Bool { (try? savedChoice()) == true }
 
-    func read() throws -> Bool {
+    func savedChoice() throws -> Bool? {
         var search = try query()
         search[kSecReturnData as String] = true
         var value: CFTypeRef?
         let status = SecItemCopyMatching(search as CFDictionary, &value)
-        if status == errSecItemNotFound { return false }
+        if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw Failure.unavailable }
         return value as? Data == Self.enabledValue
     }
 
     func setEnabled(_ enabled: Bool) throws {
         let match = try query()
-        if !enabled {
-            let status = SecItemDelete(match as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.unavailable }
-            return
-        }
+        let flag = enabled ? Self.enabledValue : Self.disabledValue
         var item = match
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        item[kSecValueData as String] = Self.enabledValue
+        item[kSecValueData as String] = flag
         var status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem {
-            let flag = [kSecValueData as String: Self.enabledValue]
-            status = SecItemUpdate(match as CFDictionary, flag as CFDictionary)
+            let changes = [kSecValueData as String: flag]
+            status = SecItemUpdate(match as CFDictionary, changes as CFDictionary)
         }
         guard status == errSecSuccess else { throw Failure.unavailable }
     }
