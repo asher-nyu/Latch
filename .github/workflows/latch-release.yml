@@ -1,0 +1,70 @@
+name: Publish Latch release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/latch-release.yml'
+      - 'Releases/*/Updates/Latch-*.dmg.published.sha256'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: latch-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'asher-nyu/Latch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify the published installer and create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Read only the two small metadata files at this exact push.
+          read_file() {
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GH_REPO/contents/$1?ref=$GITHUB_SHA"
+          }
+          config=$(read_file Config/Shared.xcconfig)
+          version=$(awk '$1 == "MARKETING_VERSION" && $2 == "=" {print $3}' <<<"$config")
+          build=$(awk '$1 == "CURRENT_PROJECT_VERSION" && $2 == "=" {print $3}' <<<"$config")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ || ! "$build" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid Latch version or build number."
+            exit 1
+          fi
+
+          tag="v$version"
+          asset="Latch-$version-$build.dmg"
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Leaving it unchanged."
+            exit 0
+          fi
+          # Never publish against a pre-existing tag pointing to other code.
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<<"$refs"; then
+            echo "::error::Tag $tag already exists without a release. Review it before publishing."
+            exit 1
+          fi
+
+          # Distribution/publish.sh writes this receipt only after the live checks pass.
+          receipt=$(read_file "Releases/$version-$build/Updates/$asset.published.sha256")
+          digest=${receipt%% *}
+          if [[ ! "$digest" =~ ^[a-f0-9]{64}$ || "$receipt" != "$digest  $asset" ]]; then
+            echo "::error::Unexpected published checksum or installer name."
+            exit 1
+          fi
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --max-time 90 --output "$asset" "https://latch.asher-nyu.com/downloads/$asset"
+          printf '%s  %s\n' "$digest" "$asset" | sha256sum --check -
+
+          gh release create "$tag" "$asset" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+            --title "Latch $version" --notes "Bug fixes and improvements."
