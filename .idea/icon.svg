@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Latch</title>
+  <defs>
+    <linearGradient id="indigo" gradientUnits="userSpaceOnUse" x1="309" y1="82" x2="743" y2="928">
+      <stop stop-color="#6695ff"/>
+      <stop offset=".5" stop-color="#385cec"/>
+      <stop offset="1" stop-color="#302eb5"/>
+    </linearGradient>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="-63" x2="0" y2="95">
+      <stop stop-color="#fff4c4"/>
+      <stop offset=".5" stop-color="#ffcc50"/>
+      <stop offset="1" stop-color="#faa62a"/>
+    </linearGradient>
+    <linearGradient id="porcelain" gradientUnits="userSpaceOnUse" x1="310" y1="-162" x2="15" y2="180">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#e7f2ff"/>
+      <stop offset="1" stop-color="#cedfff"/>
+    </linearGradient>
+    <filter id="tileShadow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="11"/>
+      <feOffset dy="13"/>
+    </filter>
+    <filter id="keyShadow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="12.5"/>
+      <feOffset dx="-12" dy="22"/>
+    </filter>
+    <filter id="contactShadow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3.5"/>
+      <feOffset dx="-5" dy="7"/>
+    </filter>
+    <rect id="tile" x="100" y="100" width="824" height="824" rx="192"/>
+    <path id="blade" d="M56 -63 H-290 Q-322 -63 -322 -31 V66 Q-322 97 -291 97 H-229 V32 H-167 V83 H-102 V32 H55 Z"/>
+    <path id="bow" fill-rule="evenodd" d="
+      M118 -181 H242 C307.1696 -181 360 -128.1696 360 -63
+      V63 C360 128.1696 307.1696 181 242 181
+      H118 C52.8304 181 0 128.1696 0 63
+      V-63 C0 -128.1696 52.8304 -181 118 -181 Z
+      M150 -84 H215 C242.6142 -84 265 -61.6142 265 -34
+      V34 C265 61.6142 242.6142 84 215 84
+      H150 C122.3858 84 100 61.6142 100 34
+      V-34 C100 -61.6142 122.3858 -84 150 -84 Z"/>
+  </defs>
+
+  <g id="background">
+    <use xlink:href="#tile" fill="#071335" opacity=".29" filter="url(#tileShadow)"/>
+    <use xlink:href="#tile" fill="#194cc1"/>
+    <use xlink:href="#tile" fill="url(#indigo)" stroke="#1239a9" stroke-opacity=".14" stroke-width="3"/>
+    <rect x="104" y="104" width="816" height="816" rx="188" fill="none" stroke="white" stroke-opacity=".23" stroke-width="6"/>
+  </g>
+
+  <g id="key">
+    <g filter="url(#keyShadow)" fill="#0b1449" opacity=".35">
+      <g transform="translate(512 512) rotate(-45)">
+        <use xlink:href="#blade"/>
+        <use xlink:href="#bow"/>
+      </g>
+    </g>
+    <g id="shaft" transform="translate(512 512) rotate(-45)">
+      <use xlink:href="#blade" fill="#e99414"/>
+      <use xlink:href="#bow" fill="#9bb5e8"/>
+      <use xlink:href="#blade" fill="url(#gold)"/>
+      <rect x="-290" y="-34" width="344" height="19" rx="9.5" fill="#d1760a" opacity=".53"/>
+      <use xlink:href="#blade" fill="none" stroke="#ffefbf" stroke-opacity=".6" stroke-width="4"/>
+    </g>
+    <g filter="url(#contactShadow)" fill="#111c73" opacity=".24">
+      <use xlink:href="#bow" transform="translate(512 512) rotate(-45)"/>
+    </g>
+    <g id="handle" transform="translate(512 512) rotate(-45)">
+      <use xlink:href="#bow" fill="#f9faff"/>
+      <use xlink:href="#bow" fill="url(#porcelain)" stroke="white" stroke-opacity=".83" stroke-width="5"/>
+    </g>
+  </g>
+</svg>
