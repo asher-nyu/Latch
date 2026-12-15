@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+tempdir=$(mktemp -d "${TMPDIR:-/tmp}/latch-tests.XXXXXXXX")
+trap 'rm -rf "$tempdir"' EXIT
+swift Tests/FormsTests.swift
+swift Tests/ContentTests.swift
+sh Tests/run-popup-tests.sh
+swiftc -D APPLE_IMPORT_TESTS Shared/Site.swift App/AppleImport.swift Tests/AppleImportTests.swift -o "$tempdir/import"
+"$tempdir/import"
+python3 Tests/run-vault-tests.py
+swiftc Shared/Site.swift Shared/Vault.swift Extension/SignInFlow.swift Tests/SignInTests.swift -o "$tempdir/flow"
+"$tempdir/flow"
+sh Tests/run-library-tests.sh
+sh Tests/run-account-menu-tests.sh

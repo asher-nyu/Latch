@@ -1,0 +1,29 @@
+{
+  "trailingSlash": true,
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {"key": "X-Content-Type-Options", "value": "nosniff"},
+        {"key": "Content-Security-Policy", "value": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
+        {"key": "Referrer-Policy", "value": "no-referrer"},
+        {"key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()"}
+      ]
+    },
+    {
+      "source": "/downloads/(.*).dmg",
+      "headers": [
+        {"key": "Content-Type", "value": "application/x-apple-diskimage"},
+        {"key": "Content-Disposition", "value": "attachment; filename=\"Latch.dmg\""},
+        {"key": "Cache-Control", "value": "public, max-age=0, must-revalidate"}
+      ]
+    },
+    {
+      "source": "/appcast.xml",
+      "headers": [
+        {"key": "Content-Type", "value": "application/rss+xml; charset=utf-8"},
+        {"key": "Cache-Control", "value": "public, max-age=0, must-revalidate"}
+      ]
+    }
+  ]
+}

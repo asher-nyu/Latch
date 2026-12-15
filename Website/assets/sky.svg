@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 640" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="air" x1="0" y1="0" x2="0.85" y2="1">
+      <stop stop-color="#93a4ff"/>
+      <stop offset=".35" stop-color="#d2e7ff"/>
+      <stop offset=".72" stop-color="#baaaff"/>
+      <stop offset="1" stop-color="#778fff"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0.9" y2=".55">
+      <stop stop-color="#ffecd4"/>
+      <stop offset=".42" stop-color="#efd7ff"/>
+      <stop offset=".8" stop-color="#a5c1ff"/>
+      <stop offset="1" stop-color="#94a2ff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0.1" y1=".64" x2="0.9" y2=".59">
+      <stop stop-color="#728afa"/>
+      <stop offset=".6" stop-color="#e4e8ff"/>
+      <stop offset="1" stop-color="#3e5ce7"/>
+    </linearGradient>
+    <linearGradient id="dusk" x1="0" y1=".4" x2="1" y2=".6">
+      <stop stop-color="#dae6ff"/>
+      <stop offset=".55" stop-color="#849eff"/>
+      <stop offset="1" stop-color="#5d5fe4"/>
+    </linearGradient>
+    <linearGradient id="wave" x1=".05" y1="1" x2="1" y2=".2">
+      <stop stop-color="#9283ff"/>
+      <stop offset=".4" stop-color="#474be3"/>
+      <stop offset=".7" stop-color="#5b82ff"/>
+      <stop offset="1" stop-color="#b6d6ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#air)" d="M0 0h800v640H0z"/>
+  <path fill="url(#sun)" d="M-50-30h630C374 27 390 211-50 258Z"/>
+  <path fill="url(#fold)" d="M-45 424C509 350 499-123 878-48L845 680H-42Z"/>
+  <path fill="url(#dusk)" d="M-60 528C482 412 692 251 865-170V660H-60Z"/>
+  <path fill="url(#wave)" d="M192 699C507 454 632 540 840 207V730Z"/>
+  <path fill="url(#fold)" d="M496 695C620 573 766 503 845 338V681Z"/>
+</svg>

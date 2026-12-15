@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Latch fills saved usernames and passwords on supported sign-in pages in Safari. Store logins in your Mac’s Keychain and choose when to sign in.">
+  <link rel="canonical" href="https://latch.asher-nyu.com/">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="stylesheet" href="/assets/site.css">
+  <title>Latch — Automatic login filling for Safari on Mac</title>
+  <script src="/assets/demo.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar wrap">
+    <a class="brand" href="/" aria-label="Latch home">
+      <img src="/assets/latch.png" width="44" height="44" alt="">Latch
+    </a>
+    <nav aria-label="Main">
+      <a href="/support/">Support</a>
+      <a href="/privacy/">Privacy</a>
+    </nav>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="headline">
+      <div class="pitch">
+        <h1 id="headline">Your login,<br><span>already filled.</span></h1>
+        <p>Choose which sites Latch can access in Safari. It fills your saved username and password on supported forms. You decide when to sign in.</p>
+        <!--release--><a class="download" href="/downloads/Latch.dmg" download>
+          <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3"/>
+          </svg>
+          Download for Mac
+        </a>
+        <small>Version 1.0.4 <span aria-hidden="true">·</span> macOS 26 or later</small><!--/release--><!--preview <a class="download" href="/support/">Explore Latch</a><small>Coming soon for macOS 26 or later</small> -->
+      </div>
+      <figure class="preview" aria-label="Interactive example of Latch filling a fictional account">
+        <div class="wallpaper">
+          <div class="browser">
+            <div class="toolbar" aria-hidden="true">
+              <div class="traffic"><i></i><i></i><i></i></div>
+              <div class="url">
+                <svg width="12" height="12" viewBox="0 0 20 20"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2"/></svg>
+                folio.example
+              </div>
+              <img src="/assets/latch.png" width="22" height="22" alt="">
+            </div>
+            <div class="sheet" aria-hidden="true">
+              <div class="folio">
+                <svg viewBox="0 0 32 32" width="29" height="29">
+                  <path d="M4 6a3 3 0 0 1 3-3h22L17 15H4Zm0 12h19L11 30H4Z"/>
+                </svg>
+                Folio
+              </div>
+              <div class="field" data-user>
+                <span>Email</span>
+                <div><b>avery@example.com</b></div>
+              </div>
+              <div class="field" data-password>
+                <span>Password</span>
+                <div><b class="dots">••••••••••••</b></div>
+              </div>
+              <div class="sign-in">Sign in</div>
+            </div>
+          </div>
+        </div>
+        <figcaption>
+          <span class="demo-label">Example login</span>
+          <div class="modes" role="group" aria-label="Login examples" hidden>
+            <button type="button" data-mode="login" aria-pressed="true">One page</button>
+            <button type="button" data-mode="split" aria-pressed="false">Two steps</button>
+          </div>
+          <button class="again" type="button" aria-label="Replay example" title="Replay example" hidden>
+            <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3.5 3.2v4.5h4.6M3.6 7.3A7 7 0 1 1 3.9 14"/>
+            </svg>
+          </button>
+          <span class="hidden" role="status" id="demo-status">Latch fills a sample email and password. The form stays on screen until you sign in.</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="notes" aria-label="Features">
+      <article>
+        <svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="3" y="4" width="16" height="13" rx="3"/>
+          <rect x="9" y="11" width="16" height="13" rx="3" fill="var(--page)"/>
+          <path d="M7 8h4M13 17.5h.35m3.46 0h.35m3.5 0H21" stroke-width="2.2"/>
+        </svg>
+        <h2>One step at a time</h2>
+        <p>Latch can fill your email first and your password after you continue. If the next step opens on a different site, save a separate login there.</p>
+      </article>
+      <article>
+        <svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true">
+          <circle cx="10.5" cy="9" r="4.1"/>
+          <path d="M2.5 22.4c0-4.1 3.6-6.6 8-6.6s8 2.5 8 6.6H2.5ZM17.5 5.2c4.7.2 5.5 6.4.9 7.8m1.8 3.2c3.4 1 5.3 3 5.3 6.2h-3.4"/>
+        </svg>
+        <h2>Work or personal?</h2>
+        <p>Keep accounts separate on the same website. Choose one at sign-in or set a default.</p>
+      </article>
+      <article>
+        <svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="5" y="11" width="18" height="13" rx="3.5"/>
+          <path d="M9 11V8a5 5 0 1 1 10 0v3m-5 5v3"/>
+        </svg>
+        <h2>Saved on your Mac</h2>
+        <p>Save logins in your Mac’s Keychain. Turn on automatic saving to skip the prompt each time you sign in.</p>
+      </article>
+    </section>
+    <div class="more">
+      <a href="/support/#setup">How to set up Latch <span aria-hidden="true">→</span></a>
+    </div>
+  </main>
+  <footer class="end wrap">
+    <span>© 2026 Asher Bloom</span>
+    <nav aria-label="Footer">
+      <a href="/">Latch</a>
+      <a href="/support/">Support</a>
+      <a href="/privacy/">Privacy</a>
+    </nav>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,298 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 77;
+    objects = {
+
+/* Begin PBXBuildFile section */
+        110000000000000000000001 /* Sparkle.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 210000000000000000000001; };
+        110000000000000000000002 /* Sparkle.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 210000000000000000000001; settings = { ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+        100000000000000000000001 /* LatchExtension.appex in Embed App Extensions */ = {
+            isa = PBXBuildFile;
+            fileRef = 200000000000000000000002 /* LatchExtension.appex */;
+            settings = { ATTRIBUTES = (RemoveHeadersOnCopy, ); };
+        };
+        100000000000000000000005 /* LatchProvider.appex in Embed App Extensions */ = {
+            isa = PBXBuildFile;
+            fileRef = 20000000000000000000000A /* LatchProvider.appex */;
+            settings = { ATTRIBUTES = (RemoveHeadersOnCopy, ); };
+        };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+        100000000000000000000002 = {
+            isa = PBXContainerItemProxy;
+            containerPortal = 800000000000000000000001 /* Project object */;
+            proxyType = 1;
+            remoteGlobalIDString = 600000000000000000000002;
+            remoteInfo = LatchExtension;
+        };
+        100000000000000000000006 = {
+            isa = PBXContainerItemProxy;
+            containerPortal = 800000000000000000000001 /* Project object */;
+            proxyType = 1;
+            remoteGlobalIDString = 600000000000000000000003;
+            remoteInfo = LatchProvider;
+        };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+        110000000000000000000003 /* Embed Frameworks */ = {
+            isa = PBXCopyFilesBuildPhase;
+            buildActionMask = 2147483647;
+            dstPath = "";
+            dstSubfolderSpec = 10;
+            files = (110000000000000000000002, );
+            name = "Embed Frameworks";
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        100000000000000000000003 /* Embed App Extensions */ = {
+            isa = PBXCopyFilesBuildPhase;
+            buildActionMask = 2147483647;
+            dstPath = "";
+            dstSubfolderSpec = 13;
+            files = (
+                100000000000000000000001 /* LatchExtension.appex in Embed App Extensions */,
+                100000000000000000000005 /* LatchProvider.appex in Embed App Extensions */,
+            );
+            name = "Embed App Extensions";
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+        210000000000000000000001 /* Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Sparkle.framework; path = Vendor/Sparkle.framework; sourceTree = SOURCE_ROOT; };
+        200000000000000000000001 /* Latch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Latch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        200000000000000000000002 /* LatchExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LatchExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        200000000000000000000003 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
+        200000000000000000000004 /* Latch.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Latch.xcconfig; sourceTree = "<group>"; };
+        200000000000000000000005 /* Extension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Extension.xcconfig; sourceTree = "<group>"; };
+        200000000000000000000006 /* App-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App-Info.plist"; sourceTree = "<group>"; };
+        200000000000000000000007 /* Extension-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Extension-Info.plist"; sourceTree = "<group>"; };
+        200000000000000000000008 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+        200000000000000000000009 /* Extension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Extension.entitlements; sourceTree = "<group>"; };
+        20000000000000000000000A /* LatchProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LatchProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        20000000000000000000000B /* Provider.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Provider.xcconfig; sourceTree = "<group>"; };
+        20000000000000000000000C /* Provider-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Provider-Info.plist"; sourceTree = "<group>"; };
+        20000000000000000000000D /* Provider.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Provider.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+        300000000000000000000001 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+        300000000000000000000002 /* Extension */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Extension; sourceTree = "<group>"; };
+        300000000000000000000003 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+        300000000000000000000004 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Tests; sourceTree = "<group>"; };
+        300000000000000000000005 /* Provider */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Provider; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+        400000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000001, ); runOnlyForDeploymentPostprocessing = 0; };
+        400000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        400000000000000000000003 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+        500000000000000000000001 = {
+            isa = PBXGroup;
+            children = (
+                300000000000000000000001 /* App */,
+                300000000000000000000002 /* Extension */,
+                300000000000000000000003 /* Shared */,
+                300000000000000000000005 /* Provider */,
+                300000000000000000000004 /* Tests */,
+                500000000000000000000002 /* Config */,
+                500000000000000000000003 /* Products */,
+                210000000000000000000001 /* Sparkle.framework */,
+            );
+            sourceTree = "<group>";
+        };
+        500000000000000000000002 /* Config */ = {
+            isa = PBXGroup;
+            children = (
+                200000000000000000000003 /* Shared.xcconfig */,
+                200000000000000000000004 /* Latch.xcconfig */,
+                200000000000000000000005 /* Extension.xcconfig */,
+                20000000000000000000000B /* Provider.xcconfig */,
+                200000000000000000000006 /* App-Info.plist */,
+                200000000000000000000007 /* Extension-Info.plist */,
+                20000000000000000000000C /* Provider-Info.plist */,
+                200000000000000000000008 /* App.entitlements */,
+                200000000000000000000009 /* Extension.entitlements */,
+                20000000000000000000000D /* Provider.entitlements */,
+            );
+            path = Config;
+            sourceTree = "<group>";
+        };
+        500000000000000000000003 /* Products */ = {
+            isa = PBXGroup;
+            children = (
+                200000000000000000000001 /* Latch.app */,
+                200000000000000000000002 /* LatchExtension.appex */,
+                20000000000000000000000A /* LatchProvider.appex */,
+            );
+            name = Products;
+            sourceTree = "<group>";
+        };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+        600000000000000000000001 /* Latch */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 900000000000000000000001;
+            buildPhases = (
+                700000000000000000000001 /* Sources */,
+                400000000000000000000001 /* Frameworks */,
+                700000000000000000000003 /* Resources */,
+                100000000000000000000003 /* Embed App Extensions */,
+                110000000000000000000003 /* Embed Frameworks */,
+            );
+            buildRules = ();
+            dependencies = (
+                100000000000000000000004 /* PBXTargetDependency */,
+                100000000000000000000007 /* PBXTargetDependency */,
+            );
+            fileSystemSynchronizedGroups = (
+                300000000000000000000001 /* App */,
+                300000000000000000000003 /* Shared */,
+            );
+            name = Latch;
+            productName = Latch;
+            productReference = 200000000000000000000001 /* Latch.app */;
+            productType = "com.apple.product-type.application";
+        };
+        600000000000000000000002 /* LatchExtension */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 900000000000000000000002;
+            buildPhases = (
+                700000000000000000000002 /* Sources */,
+                400000000000000000000002 /* Frameworks */,
+                700000000000000000000004 /* Resources */,
+            );
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (
+                300000000000000000000002 /* Extension */,
+                300000000000000000000003 /* Shared */,
+            );
+            name = LatchExtension;
+            productName = LatchExtension;
+            productReference = 200000000000000000000002 /* LatchExtension.appex */;
+            productType = "com.apple.product-type.app-extension";
+        };
+        600000000000000000000003 /* LatchProvider */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 900000000000000000000004;
+            buildPhases = (
+                700000000000000000000005 /* Sources */,
+                400000000000000000000003 /* Frameworks */,
+                700000000000000000000006 /* Resources */,
+            );
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (
+                300000000000000000000005 /* Provider */,
+                300000000000000000000003 /* Shared */,
+            );
+            name = LatchProvider;
+            productName = LatchProvider;
+            productReference = 20000000000000000000000A /* LatchProvider.appex */;
+            productType = "com.apple.product-type.app-extension";
+        };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+        800000000000000000000001 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {
+                BuildIndependentTargetsInParallel = YES;
+                LastUpgradeCheck = 2720;
+                TargetAttributes = {
+                    600000000000000000000001 = {CreatedOnToolsVersion = 27.2; };
+                    600000000000000000000002 = {CreatedOnToolsVersion = 27.2; };
+                    600000000000000000000003 = {CreatedOnToolsVersion = 27.2; };
+                };
+            };
+            buildConfigurationList = 900000000000000000000003;
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base, );
+            mainGroup = 500000000000000000000001;
+            minimizedProjectReferenceProxies = 1;
+            preferredProjectObjectVersion = 77;
+            productRefGroup = 500000000000000000000003 /* Products */;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (
+                600000000000000000000001 /* Latch */,
+                600000000000000000000002 /* LatchExtension */,
+                600000000000000000000003 /* LatchProvider */,
+            );
+        };
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+        700000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        700000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        700000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+        700000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        700000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        700000000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+        100000000000000000000004 /* PBXTargetDependency */ = {
+            isa = PBXTargetDependency;
+            target = 600000000000000000000002 /* LatchExtension */;
+            targetProxy = 100000000000000000000002;
+        };
+        100000000000000000000007 /* PBXTargetDependency */ = {
+            isa = PBXTargetDependency;
+            target = 600000000000000000000003 /* LatchProvider */;
+            targetProxy = 100000000000000000000006;
+        };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+        A00000000000000000000001 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 200000000000000000000004; buildSettings = {}; name = Debug; };
+        A00000000000000000000002 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 200000000000000000000004; buildSettings = {}; name = Release; };
+        A00000000000000000000003 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 200000000000000000000005; buildSettings = {}; name = Debug; };
+        A00000000000000000000004 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 200000000000000000000005; buildSettings = {}; name = Release; };
+        A00000000000000000000005 /* Debug */ = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = 200000000000000000000003;
+            buildSettings = {
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ENABLE_TESTABILITY = YES;
+                ONLY_ACTIVE_ARCH = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            };
+            name = Debug;
+        };
+        A00000000000000000000006 /* Release */ = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = 200000000000000000000003;
+            buildSettings = {
+                DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_OPTIMIZATION_LEVEL = "-O";
+            };
+            name = Release;
+        };
+        A00000000000000000000007 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 20000000000000000000000B; buildSettings = {}; name = Debug; };
+        A00000000000000000000008 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 20000000000000000000000B; buildSettings = {}; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+        900000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000001, A00000000000000000000002, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        900000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000003, A00000000000000000000004, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        900000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000005, A00000000000000000000006, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        900000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000007, A00000000000000000000008, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+    };
+    rootObject = 800000000000000000000001 /* Project object */;
+}

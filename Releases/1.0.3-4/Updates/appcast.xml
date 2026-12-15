@@ -1,0 +1,19 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Latch</title>
+        <sparkle:bundleIdentifier>com.asherbloom.Latch</sparkle:bundleIdentifier>
+        <item>
+            <title>1.0.3</title>
+            <pubDate>Tue, 15 Dec 2026 12:21:35 -0500</pubDate>
+            <sparkle:version>4</sparkle:version>
+            <sparkle:shortVersionString>1.0.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://latch.asher-nyu.com/downloads/Latch-1.0.3-4.dmg" length="5056654" type="application/octet-stream" sparkle:edSignature="Hgtq7SF27OjgVY7Az4+xZNFdBbPVE74c2ossirD8r7IbxjBHxcplukJw4BXBbbQPq0O5iEQ3oved2kg2ktrHAA=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: a8SdVnEPqWIY3t7eJA5dF0oaYhoXk//ry8x+diHoCuRnlWD1mfQ2z2pXd51Mg5y2lZyaD/6U/wZJ5UyuEznrAg==
+length: 1095
+-->

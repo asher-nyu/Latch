@@ -1,0 +1,7 @@
+CODE_SIGN_ENTITLEMENTS = Config/App.entitlements
+COPY_PHASE_STRIP = NO
+INFOPLIST_FILE = Config/App-Info.plist
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
+PRODUCT_BUNDLE_IDENTIFIER = com.asherbloom.Latch
+PRODUCT_NAME = Latch
+FRAMEWORK_SEARCH_PATHS = $(inherited) "$(PROJECT_DIR)/Vendor"

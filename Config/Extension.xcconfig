@@ -1,0 +1,7 @@
+APPLICATION_EXTENSION_API_ONLY = YES
+CODE_SIGN_ENTITLEMENTS = Config/Extension.entitlements
+INFOPLIST_FILE = Config/Extension-Info.plist
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
+PRODUCT_BUNDLE_IDENTIFIER = com.asherbloom.Latch.Extension
+PRODUCT_NAME = LatchExtension
+SKIP_INSTALL = YES

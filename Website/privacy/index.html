@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="How Latch stores saved logins in your Mac’s Keychain, uses website permissions in Safari, and handles imports and software updates.">
+  <link rel="canonical" href="https://latch.asher-nyu.com/privacy/">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="stylesheet" href="/assets/site.css">
+  <title>Privacy — Latch for Safari</title>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar wrap">
+    <a class="brand" href="/" aria-label="Latch home">
+      <img src="/assets/latch.png" width="44" height="44" alt="">Latch
+    </a>
+    <nav aria-label="Main">
+      <a href="/support/">Support</a>
+      <a href="/privacy/" aria-current="page">Privacy</a>
+      <!--release--><a class="mini-download" href="/downloads/Latch.dmg" download>Download<span> for Mac</span></a><!--/release--><!--preview <a class="mini-download" href="/">Overview</a> -->
+    </nav>
+  </header>
+  <main id="main" class="story">
+    <h1>Privacy in Latch</h1>
+    <time datetime="2026-12-15">December 15, 2026</time>
+    <p class="lead">Latch stores saved logins in your Mac’s Keychain. You choose which websites it can access and which logins to keep.</p>
+    <section>
+      <h2>What stays on your Mac</h2>
+      <p>Latch stores the HTTPS hostname and port, username, optional password and site preferences in Keychain. These preferences include your default account and any sites paused in earlier versions. The Latch app, its Safari extension and its optional macOS password provider share access to these items.</p>
+      <p>Starting in 1.0.1, Latch keeps up to 10 previous passwords per login, including passwords you remove. It records save and replacement dates when known. Entries saved in Latch 1.0 may lack a save date. You can choose <strong>Clear History…</strong> without deleting the current login.</p>
+      <p>Latch doesn’t sync these items with other devices or Apple Passwords. There’s no Latch account or remote vault.</p>
+    </section>
+    <section>
+      <h2>What happens in Safari</h2>
+      <p>Safari’s website permission lets Latch inspect sign-in fields on the active page. Latch checks the exact HTTPS hostname and port first. It skips recognized verification codes.</p>
+      <p>Starting in 1.0.2, the extension can also fill a login saved for <strong>example.com</strong> on <strong>www.example.com</strong>, and vice versa. This is on by default for existing and new logins. If the current address has its own logins, Latch uses only those. If either address was paused in an earlier version, resume autofill there before using the pair.</p>
+      <p>Latch checks the ICANN and PRIVATE sections of its local copy of Mozilla’s Public Suffix List. Only a registrable domain and its www address on HTTPS port 443 qualify. Other subdomains stay separate. To restrict a login to its saved address, open <strong>Login Options</strong> and turn off <strong>Also Fill on [other address]</strong>.</p>
+      <p>Starting in 1.0.3, Latch can fill a sign-in form embedded directly in a visible popup when the form identifies the username and current password fields. The frame and page must share the same HTTPS hostname and port, including any www prefix. This rule applies even when you share a login across both addresses. Latch skips hidden, nested and sandboxed frames and embedded sign-up forms.</p>
+      <p>When a form sends your login to another website, Latch skips saving. By default, it leaves the form blank without prompting on page load. You can still type and submit it yourself. For eligible forms, open the Latch key in Safari’s toolbar to approve autofill for one login on that exact page and HTTPS destination. Latch keeps this permission in Keychain until you revoke it, replace it or delete that login.</p>
+      <p>When Latch fills a field, <strong>the website can read its contents immediately</strong>, before you sign in. Allow access only on sites you trust. Latch never submits the form.</p>
+      <p>After you submit a supported form, Latch briefly holds the login in memory to match a password step or save the entry. Latch doesn’t keep a browsing history.</p>
+      <p>Starting in 1.0.4, <strong>Latch → Automatically Save Logins</strong> lets you opt in once per Mac. It’s off by default. When enabled, Latch saves or updates a login in Keychain without asking each time you submit a supported form that identifies a single account. Different usernames stay separate. Latch can’t verify that a sign-in succeeded. You can edit or delete a saved login and turn off automatic saving at any time.</p>
+      <p><strong>Automatic saving also applies in Private Browsing</strong> if you grant Latch access to private windows and the website in Safari. Both kinds of windows use the same Keychain. Closing a private window leaves saved logins on your Mac.</p>
+    </section>
+    <section>
+      <h2>Copying passwords</h2>
+      <p>When you copy a current or previous password, Latch marks it as concealed and local to this Mac. Apps with clipboard access can still read it. While running, Latch clears the password after 60 seconds if the clipboard hasn’t changed. Copied usernames have no timer.</p>
+    </section>
+    <section>
+      <h2>CSV imports</h2>
+      <p>Latch processes the CSV file you choose on your Mac. You select which logins to add. Existing Latch entries and the original records stay unchanged. Delete the CSV after importing because it contains readable passwords.</p>
+    </section>
+    <section>
+      <h2>Website and software updates</h2>
+      <p>This website has no advertising or analytics scripts. The sign-in example uses fixed, fictional details and accepts no input.</p>
+      <p>By default, the Latch app uses Sparkle to check for updates daily while it’s running and download available updates. The Safari extension doesn’t perform these checks. You can turn off <strong>Automatically Update Latch</strong> in the Latch menu and select <strong>Check for Updates…</strong> whenever you choose.</p>
+      <p>Visiting this site, checking for updates and downloading the app send ordinary web requests to the hosting provider, Vercel. These can include your IP address, the requested URL and information about the browser or update client. Update checks don’t include your saved logins or a system profile.</p>
+    </section>
+    <section>
+      <h2>Your controls</h2>
+      <p>You can revoke website access in Safari Settings or delete a login and its password history in the app. Deleting the last login for a paused site leaves its address and pause preference in Keychain. Choose <strong>Resume Autofill</strong> on that empty site to remove both. If you plan to uninstall Latch, remove any entries you want deleted first. Keychain items can outlast the app.</p>
+    </section>
+    <aside>See <a href="/support/">Latch support</a> for steps to manage logins and permissions.</aside>
+  </main>
+  <footer class="end wrap">
+    <span>© 2026 Asher Bloom</span>
+    <nav aria-label="Footer">
+      <a href="/">Latch</a>
+      <a href="/support/">Support</a>
+      <a href="/privacy/">Privacy</a>
+    </nav>
+  </footer>
+</body>
+</html>

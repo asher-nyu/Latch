@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Install Latch on Mac, choose the websites where it can fill logins, save your first account, and troubleshoot sign-in forms.">
+  <link rel="canonical" href="https://latch.asher-nyu.com/support/">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="stylesheet" href="/assets/site.css">
+  <title>Latch support — Set up Latch in Safari</title>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar wrap">
+    <a class="brand" href="/" aria-label="Latch home">
+      <img src="/assets/latch.png" width="44" height="44" alt="">Latch
+    </a>
+    <nav aria-label="Main">
+      <a href="/support/" aria-current="page">Support</a>
+      <a href="/privacy/">Privacy</a>
+      <!--release--><a class="mini-download" href="/downloads/Latch.dmg" download>Download<span> for Mac</span></a><!--/release--><!--preview <a class="mini-download" href="/">Overview</a> -->
+    </nav>
+  </header>
+  <main id="main" class="story">
+    <h1>Latch support</h1>
+    <p class="lead">Start with one website you trust. Already using Latch? <a href="#updates">Get the latest version</a> without reinstalling.</p>
+    <section id="setup">
+      <h2>Set up Latch in Safari</h2>
+      <ol>
+        <!--release--><li>On a Mac running macOS 26 or later, <a href="/downloads/Latch.dmg" download>download Latch</a>. Open the disk image, drag Latch into Applications, then open the app from there.</li><!--/release--><!--preview <li>Latch is being prepared for direct download. It will require macOS 26 or later. Once available, open the disk image and drag Latch into Applications.</li> -->
+        <li>Choose <strong>Set Up in Safari</strong>. In Safari Settings, select <strong>Extensions</strong> and turn on Latch.</li>
+        <li>Open the sign-in page you want to use. Choose the Latch key in Safari’s toolbar and allow access to this website. A site can read any text filled into its form, even before you sign in.</li>
+      </ol>
+      <p>Private Browsing needs separate permission. To use Latch in private windows, allow it there under Safari Settings → Extensions → Latch. Website permissions still apply, and both kinds of windows use the same saved logins.</p>
+    </section>
+    <section>
+      <h2>Save your first login</h2>
+      <p>Open Latch and choose <strong>Add Login</strong> or sign in as usual. If Safari shows a Latch prompt, check the site and username, then choose <strong>Save</strong>, <strong>Update</strong> or <strong>Not Now</strong>. On your next visit, Latch fills empty fields on matching forms. You decide when to sign in.</p>
+    </section>
+    <section id="help">
+      <h2>Common questions</h2>
+      <details id="automatic-saving">
+        <summary>Can Latch save logins without asking each time?</summary>
+        <p>Yes. In Latch 1.0.4 or later, open the Mac app, choose <strong>Latch → Automatically Save Logins</strong> and confirm <strong>Turn On</strong>. It’s off by default. You only need to enable it once per Mac. Choose the same menu item to turn it off.</p>
+        <p>When you submit a supported form and Latch can identify a single account, it saves or updates that login in Keychain. This also applies in Private Browsing wherever you allow Latch access. Saved entries remain after you close the private window.</p>
+        <p>A brief checkmark on the toolbar key means Latch saved the login. An exclamation point means the save failed. Latch can’t verify that the site accepted your password. If you mistyped it, open the entry in Latch to edit or delete it.</p>
+      </details>
+      <details>
+        <summary>Why did the sign-in fields stay blank?</summary>
+        <p>Check website access, Private Browsing permission if needed, and whether Latch is paused. Check the sign-in page’s HTTPS hostname and port against the saved address. With several accounts, choose one from the toolbar key. Latch skips recognized verification codes. Some custom forms need manual entry.</p>
+      </details>
+      <details>
+        <summary>Can Latch fill a sign-in popup?</summary>
+        <p>Yes. Starting in 1.0.3, Latch can fill a form embedded directly in a visible popup when the site identifies both the username and current password fields.</p>
+        <p>The popup and page must share the same HTTPS hostname and port, including any www prefix. If the popup stays blank, try the website’s full sign-in page.</p>
+      </details>
+      <details>
+        <summary>What if a form sends my login to another website?</summary>
+        <p>By default, Latch leaves the form blank without prompting when the page opens. You can still type and sign in yourself. To enable autofill on a supported form, choose the Latch key in Safari’s toolbar. Review the page and destination, then choose <strong>Always Allow This Form</strong> only if you trust both.</p>
+        <p>Approval covers one login for that exact page and destination. To revoke it, open the login in Latch and choose <strong>Login Options</strong> → <strong>Stop Filling Forms Sent to…</strong>.</p>
+      </details>
+      <details>
+        <summary>Do I need separate logins with and without www?</summary>
+        <p>Usually one is enough. Starting in 1.0.2, the Safari extension can use a login saved for <strong>example.com</strong> on <strong>www.example.com</strong> and vice versa. If the address you visit has any saved logins, Latch uses only those. If either address was paused in an earlier version, resume autofill there before using the pair.</p>
+        <p>This works automatically for a registrable domain and its www address on standard HTTPS (port 443). Other subdomains, such as <strong>login.example.com</strong>, and other ports need separate logins.</p>
+        <p>To use a login only where you saved it, select it in Latch, open <strong>Login Options</strong> (•••) and turn off <strong>Also Fill on [other address]</strong>.</p>
+      </details>
+      <details>
+        <summary>What if the site asks for my username first?</summary>
+        <p>Choose <strong>Continue</strong> yourself. On the same site in the same tab, Latch can match the next password step to that username. If the site needs only a username, choose <strong>Save</strong> when offered, or leave the password blank in <strong>Add Login</strong>. Use <strong>Add Password…</strong> to add one later.</p>
+        <p>If a work portal sends you to a different host, such as your organization’s Okta site, allow access there and save a separate login. Check the site shown in each prompt. If the username in the prompt is blank, enter it before saving.</p>
+      </details>
+      <details>
+        <summary>How do I switch accounts?</summary>
+        <p>Latch keeps different usernames separate, even with automatic saving on. If there’s no unique match or default for a site with several accounts, Latch asks you to choose one.</p>
+        <p>To switch, clear any text you typed, open the Latch key in Safari’s toolbar and click a username. Latch fills the fields and leaves you in control of signing in. To choose which account fills automatically, open the login’s options menu in the Mac app and select <strong>Use by Default</strong>. The account list will show <strong>Default</strong> beside that username. Choose <strong>Ask Each Time</strong> to clear the default.</p>
+      </details>
+      <details>
+        <summary>What if my password changes?</summary>
+        <p>Check that the site accepted your new password. If Latch prompts you, choose <strong>Update</strong>. You can also select the login in Latch and choose <strong>Edit</strong>.</p>
+        <p><strong>Password History</strong> keeps up to 10 previous passwords per login, including a password removed with <strong>Remove current password</strong>. History shows when each one was replaced. The current password’s save date may be unavailable for entries from Latch 1.0. <strong>Clear History…</strong> leaves the current login intact.</p>
+      </details>
+      <details>
+        <summary>How do I copy a login or see an old password?</summary>
+        <p>Click a username or password to copy it. Expand <strong>Password History</strong> to copy a previous password. Click the eye to reveal a password for up to 15 seconds. While Latch is open, it clears a copied password after 60 seconds if the clipboard hasn’t changed. Copied usernames have no timer.</p>
+      </details>
+      <details>
+        <summary>Can I import a CSV file?</summary>
+        <p>Choose <strong>Import File…</strong> in Latch and select a UTF-8 CSV up to 16 MB with URL, Username and Password columns. Review the HTTPS logins, select the ones you want and choose <strong>Import</strong>. Existing entries stay unchanged. Delete the CSV immediately afterward because it contains readable passwords.</p>
+      </details>
+      <details>
+        <summary>How do I stop autofill on one website?</summary>
+        <p>Change Latch’s website access in Safari Settings. If you paused a site in an earlier version, you can restore autofill by choosing <strong>Resume on This Site</strong> from the Latch toolbar key.</p>
+      </details>
+      <details id="updates" open>
+        <summary>How do I update Latch?</summary>
+        <p>Open the Latch app on your Mac. By default, Latch checks for updates while it’s running, downloads them in the background, and installs them when you quit. Using the Safari extension alone won’t start an update check.</p>
+        <p>To update now, choose <strong>Latch → Check for Updates…</strong> and follow the prompts. To turn automatic updates on or off, choose <strong>Latch → Automatically Update Latch</strong>.</p>
+      </details>
+      <details>
+        <summary>How do I remove a login or uninstall Latch?</summary>
+        <p>In Latch, open the options menu next to a login and choose <strong>Delete Login…</strong>. This also deletes its password history. To remove all saved data, delete the logins first, then choose <strong>Resume Autofill</strong> for any empty paused sites to clear their addresses and preferences. Turn off the extension in Safari, quit Latch and move the app to the Trash. Removing the app alone can leave saved items in Keychain.</p>
+      </details>
+    </section>
+    <aside>Read <a href="/privacy/">how Latch handles your data</a>. Never include a password, verification code or password export in a support request.</aside>
+  </main>
+  <footer class="end wrap">
+    <span>© 2026 Asher Bloom</span>
+    <nav aria-label="Footer">
+      <a href="/">Latch</a>
+      <a href="/support/">Support</a>
+      <a href="/privacy/">Privacy</a>
+    </nav>
+  </footer>
+</body>
+</html>
