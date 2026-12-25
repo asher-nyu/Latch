@@ -326,6 +326,13 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     globalThis.pass = "dummy-only";
     globalThis.login = '<form method="post"><input id="person" autocomplete="username">' +
       '<input id="secret" type="password" autocomplete="current-password"><button>Sign in</button></form>';
+    // Separate WooCommerce forms share a POST destination and the name "password".
+    globalThis.storeLogin = '<form method="post"><input id="person" name="username" autocomplete="username">' +
+      '<input id="secret" type="password" name="password" autocomplete="current-password">' +
+      '<button name="login" type="submit">Log in</button></form>';
+    globalThis.storeRegister = '<form method="post"><input type="email" id="reg_email" name="email" autocomplete="email">' +
+      '<input type="password" id="updated" name="password" autocomplete="new-password">' +
+      '<button name="register" type="submit">Register</button></form>';
     const social = '<button type="button">Continue with Google</button>';
     globalThis.figma = '<form method="post"><h1>Log in or create account</h1>' + social +
       '<input type="email" id="person" autocomplete="username">' +
@@ -531,6 +538,40 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     check("OTP excluded", sent.length === 0);
     mount(login + login);
     check("multiple forms require focus", !current());
+    for (const [order, html] of [["first", storeLogin + storeRegister], ["last", storeRegister + storeLogin]]) {
+        mount(html);
+        check("one login lookup beside registration, login " + order,
+            sent.length === 1 && current()?.kind === "login" && current().wantsPassword);
+        reply();
+        check("fill only the login beside registration, login " + order,
+            user().value === profile && secret().value === pass && !newSecret().value &&
+            !document.getElementById("reg_email").value && controls.map(c => c[0]).join(",") === "person,secret" &&
+            onlyRequests() && !submits);
+    }
+    mount(storeLogin + storeRegister);
+    document.getElementById("reg_email").focus();
+    reply();
+    check("registration focus invalidates an outstanding login", !user().value && !secret().value && !newSecret().value);
+    await pause(180);
+    check("registration keeps its own save flow", current()?.kind === "signup" && !current().wantsPassword);
+    reply();
+    check("focused registration never receives the login", !user().value && !secret().value &&
+        !document.getElementById("reg_email").value && !newSecret().value);
+    user().focus();
+    await pause(180);
+    reply();
+    check("returning to the login fills only that form", user().value === profile && secret().value === pass &&
+        !newSecret().value && !document.getElementById("reg_email").value);
+    mount(storeLogin + storeRegister);
+    document.body.insertAdjacentHTML("beforeend", login);
+    reply();
+    check("a second login appearing during lookup cancels the fill", !user().value && !secret().value && !controls.length);
+    for (const [name, html] of [["two logins", storeLogin + login], ["change password", login + change],
+        ["separate password step", login + passwordOnly], ["separate username step", login + identifierOnly],
+        ["different destination", storeLogin.replace("<form", '<form action="https://other.invalid/auth"')]]) {
+        mount(html + storeRegister);
+        check("registration does not resolve " + name, !current());
+    }
     mount('<iframe srcdoc="<form><input type=password autocomplete=current-password></form>"></iframe>');
     check("top document ignores nested form", !current());
     mount("<main></main>");

@@ -33,8 +33,17 @@
     function loginForm() {
         if (!ready()) return null;
         const forms = LatchForms.analyze(document, true, observePopup);
-        if (forms.length === 1) return forms[0];
-        return forms.find(m => [m.username, m.password, m.newPassword].includes(document.activeElement)) || null;
+        if (forms.length <= 1) return forms[0] || null;
+        const focus = document.activeElement;
+        if (focus !== document.body) {
+            return forms.find(m => [m.username, m.password, m.newPassword].includes(focus)) || null;
+        }
+        // A separate registration form is never a destination for a saved
+        // login. Only choose automatically when every other form is signup.
+        const candidates = forms.filter(m => m.kind !== "signup");
+        if (candidates.length !== 1) return null;
+        const [candidate] = candidates;
+        return candidate.kind === "login" && !candidate.destination ? candidate : null;
     }
 
     function forget() {
