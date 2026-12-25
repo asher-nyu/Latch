@@ -1,5 +1,4 @@
 #!/bin/bash
-git checkout main
-git add .
-git commit --allow-empty -m "​"
-git push origin main:main
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+exec /usr/bin/python3 -B Distribution/release.py "$@"

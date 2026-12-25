@@ -8,6 +8,9 @@ release=$(cd "$1" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/latch-publish.XXXXXXXX")
 tmp=$(cd "$tmp" && pwd -P)
 cleanup() {
+    if [ -d "$tmp/mounted/Latch.app" ]; then
+        hdiutil detach -quiet "$tmp/mounted" || return 1
+    fi
     # A local signature check can register this temporary app with Launch Services.
     staged="$tmp/Notarized/Latch.app"
     if [ -d "$staged" ]; then
@@ -21,6 +24,17 @@ if [ ! -d "$app" ] && [ -f "$release/Notarized.zip" ]; then
     ditto -x -k "$release/Notarized.zip" "$tmp"
     app="$tmp/Notarized/Latch.app"
 fi
+# On a fresh checkout, a website-only deployment can use the existing
+# notarized app inside the checksum-verified, previously published DMG.
+if [ ! -d "$app" ]; then
+    set -- "$release"/Updates/Latch-*.dmg
+    test "$#" -eq 1 && test -f "$1.published.sha256" || exit 1
+    (cd "$release/Updates" && shasum -a 256 -c "$(basename "$1").published.sha256")
+    codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "Q5VAMXPYZN" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$1"
+    mkdir "$tmp/mounted"
+    hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$tmp/mounted" "$1"
+    app="$tmp/mounted/Latch.app"
+fi
 codesign --verify --deep --strict "$app"
 xcrun stapler validate "$app"
 plist="$app/Contents/Info.plist"
@@ -28,6 +42,7 @@ get() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 version=$(get CFBundleShortVersionString)
 build=$(get CFBundleVersion)
 name="Latch-$version-$build.dmg"
+test "$(basename "$release")" = "$version-$build" || { echo 'Version and release folder disagree.' >&2; exit 1; }
 image="$release/Updates/$name"
 feed="$release/Updates/appcast.xml"
 host=https://latch.asher-nyu.com
@@ -94,5 +109,5 @@ cmp "$image" "$tmp/Latch.dmg"
 cmp "$feed" "$tmp/appcast.xml"
 swift Distribution/VerifyUpdates.swift "$app" "$tmp/appcast.xml" "$tmp/$name"
 verify_image "$tmp/Latch.dmg"
-(cd "$release/Updates" && shasum -a 256 "$name" > "$name.published.sha256")
+(cd "$release/Updates" && shasum -a 256 "$name" > "$name.sha256.tmp" && mv "$name.sha256.tmp" "$name.published.sha256")
 printf 'Verified %s/downloads/Latch.dmg\n' "$host"

@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tempdir=$(mktemp -d "${TMPDIR:-/tmp}/latch-tests.XXXXXXXX")
 trap 'rm -rf "$tempdir"' EXIT
+python3 -B Tests/ReleaseTests.py
 swift Tests/FormsTests.swift
 swift Tests/ContentTests.swift
 sh Tests/run-popup-tests.sh

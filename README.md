@@ -71,7 +71,7 @@ sh Tests/run.sh
 
 The WebKit checks use in-memory HTML, fictional accounts and a simulated Safari message bridge. The CSV and two-step sign-in checks use synthetic records. The library checks use offscreen views and a disposable pasteboard to test search, password masking and clipboard expiry. Run just these checks with `sh Tests/run-library-tests.sh`. The signed Keychain checks use separate, temporary test applications and a unique test access group. They require a development identity and a matching wildcard provisioning profile.
 
-For a live Safari check, use a dedicated HTTPS test site and fictional credentials. Submit the form, choose **Save** in the toolbar prompt, then return to the sign-in page. Verify both fields fill without submitting. Change the username and check that the previously filled password clears. Remove the test account afterward.
+For a live Safari check, use a dedicated HTTPS test site and fictional credentials. With **Automatically Save Logins** enabled, complete a successful test sign-in. Confirm Latch saved the login automatically, then revisit the sign-in page in a fresh Safari window. Verify both fields fill without clicking or submitting. Change the username and check that the previously filled password clears. Remove the test account afterward.
 
 ## Direct distribution
 
@@ -83,19 +83,36 @@ Sparkle checks for updates while the host app runs. Choose **Latch → Check for
 
 Keep all three bundle identifiers, the signing team and the shared Keychain access group stable across releases. The signing Mac needs a Developer ID Application identity with its private key, an Xcode team account, the Apple notarytool profile named `Latch`, the existing Sparkle key under `com.asherbloom.Latch`, and Vercel access to `asher-nyu/latch`. If the notary profile is missing, run `Distribution/Set Up Notarization.command` locally. Apple validates the app-specific password and stores it in Keychain. Keep signing keys and passwords outside the project and website. Back up the Developer ID and Sparkle private keys securely before changing Macs.
 
-Increase `CURRENT_PROJECT_VERSION` in `Config/Shared.xcconfig` for every update, set the marketing version, and use a new release directory. Run each stage from the project root. The final command publishes to production.
+From the project root, preview the release plan without changing any files or contacting external services.
 
 ```sh
-version=$(awk '/^MARKETING_VERSION / {print $3}' Config/Shared.xcconfig)
-build=$(awk '/^CURRENT_PROJECT_VERSION / {print $3}' Config/Shared.xcconfig)
-release="$PWD/Releases/$version-$build"
-sh Distribution/archive.sh "$release"
-sh Distribution/package.sh "$release"
-sh Distribution/publish.sh "$release"
+/bin/bash ./push-to-main.sh --dry-run
 ```
 
-The archive script runs the automated suite, archives both architectures and uses Apple's Developer ID notarization workflow. The packaging script checks the app ticket, builds the Finder layout, signs and notarizes the DMG, staples its ticket, and generates a signed Sparkle feed. The publisher verifies the release and stages only public files in a temporary folder, then checks the download bytes and feed over HTTPS. Preserve already published versioned images in `Releases/` so older feed URLs remain valid. Avoid editing a signed feed by hand.
+To test a signed candidate before publishing, run the preparation step on the signing Mac.
 
-After the public checks pass, the publisher writes a checksum next to the versioned DMG. Keep that file with the image. Future deployments include only previous downloads with verified publication checksums. To keep extra copies of Latch out of Safari, you can archive the `Notarized` folder as `Notarized.zip` with its parent folder intact. The publisher can read that archive directly.
+```sh
+/bin/bash ./push-to-main.sh --prepare
+```
 
-Run a final update check on a clean install. For the second and later versions, also test a real upgrade from the preceding build and verify website permissions and existing Keychain entries.
+Preparation assigns the version and build number before running the automated tests. It respects a higher version you have already set in `Config/Shared.xcconfig`. Otherwise it increments the patch number and build number. It builds for Apple silicon and Intel, notarizes the app and DMG, and signs the Sparkle feed. Test the installer in `Releases/<version>-<build>/Updates/` on a clean install and as an upgrade. Check Safari permissions and existing Keychain entries.
+
+If users need a fresh update of the same app, run `/bin/bash ./push-to-main.sh --prepare-reissue` once on the signing Mac. This creates a local candidate with a higher version and build number. The normal publishing command checks the installer and feed against their saved checksums and publishes that candidate once. Subsequent unchanged pushes leave the release alone.
+
+### Publishing from main
+
+```sh
+/bin/bash ./push-to-main.sh
+```
+
+| What changed since the last publication | What the command does |
+| --- | --- |
+| App, Safari extension, credential provider, shared code, bundled assets or build inputs | Reuses the prepared DMG or prepares one, publishes the website and signed update to Vercel, pushes to main, then verifies the GitHub release download. |
+| Explicitly prepared reissue | Publishes the verified installer and update under the new version. |
+| Website only | Deploys the site with the existing installer and signed feed. |
+| Documentation, tests or release automation only | Pushes project changes without creating an update. |
+| No changes | Leaves the version, installer and update feed alone. |
+
+Keep the publication receipts, signed feeds and `inputs.json` files in `Releases/`. The command compares the current app and website with the last published files. A version edit alone does not qualify as an app change. If you change the app after preparing a candidate, the command assigns a new build number and preserves the prior installer.
+
+For a new release, the command verifies the production downloads before pushing. GitHub Actions checks the versioned installer against its SHA-256 receipt and attaches that same DMG to [GitHub Releases](https://github.com/asher-nyu/Latch/releases). The command then checks the public GitHub download against the published installer. If delivery fails after Vercel goes live, rerun the command with the same source to finish delivery without rebuilding the installer.

@@ -1,11 +1,9 @@
 name: Publish Latch release
 
 on:
+  # An empty commit can retry delivery after the website has been verified.
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/latch-release.yml'
-      - 'Releases/*/Updates/Latch-*.dmg.published.sha256'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +15,9 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'asher-nyu/Latch' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'asher-nyu/Latch' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release Latch '))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,17 +44,6 @@ jobs:
 
           tag="v$version"
           asset="Latch-$version-$build.dmg"
-          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
-            echo "Release $tag already exists. Leaving it unchanged."
-            exit 0
-          fi
-          # Never publish against a pre-existing tag pointing to other code.
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
-          if grep -Fxq "refs/tags/$tag" <<<"$refs"; then
-            echo "::error::Tag $tag already exists without a release. Review it before publishing."
-            exit 1
-          fi
-
           # Distribution/publish.sh writes this receipt only after the live checks pass.
           receipt=$(read_file "Releases/$version-$build/Updates/$asset.published.sha256")
           digest=${receipt%% *}
@@ -62,9 +51,35 @@ jobs:
             echo "::error::Unexpected published checksum or installer name."
             exit 1
           fi
+
+          # Never reuse a tag or replace a published installer, even on a retry.
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if release=$(gh release view "$tag" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,assets); then
+            if ! grep -Fxq "refs/tags/$tag" <<<"$refs" ||
+               ! jq -e --arg tag "$tag" --arg asset "$asset" '
+                 .tagName == $tag and .isDraft == false and .isPrerelease == false and
+                 ([.assets[] | select(.name | endswith(".dmg"))] |
+                   length == 1 and .[0].name == $asset and .[0].state == "uploaded")
+               ' <<<"$release" >/dev/null; then
+              echo "::error::Release $tag is incomplete or conflicts with $asset. Review it before retrying."
+              exit 1
+            fi
+            gh release download "$tag" --repo "$GH_REPO" --pattern "$asset" --output "$asset"
+            if ! sha256sum --check - <<<"$receipt"; then
+              echo "::error::Release $tag has a different checksum for $asset. Leaving it unchanged."
+              exit 1
+            fi
+            echo "Verified $asset on release $tag. Leaving it unchanged."
+            exit 0
+          fi
+          if grep -Fxq "refs/tags/$tag" <<<"$refs"; then
+            echo "::error::Tag $tag already exists without a readable release. Review it before publishing."
+            exit 1
+          fi
+
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --retry 3 --max-time 90 --output "$asset" "https://latch.asher-nyu.com/downloads/$asset"
-          printf '%s  %s\n' "$digest" "$asset" | sha256sum --check -
+          sha256sum --check - <<<"$receipt"
 
           gh release create "$tag" "$asset" --repo "$GH_REPO" --target "$GITHUB_SHA" \
             --title "Latch $version" --notes "Bug fixes and improvements."
