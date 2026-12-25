@@ -128,9 +128,19 @@ struct AccountRow: Identifiable {
         }
         return matches.filter(\.isPinned) + matches.filter { !$0.isPinned }
     }
+
+    static func countLabel(for sites: [SiteLogins], rows: [AccountRow], search: String) -> String {
+        let total = sites.reduce(0) { $0 + $1.logins.count }
+        let saved = total == 1 ? "1 saved login" : "\(total.formatted()) saved logins"
+        guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return saved }
+        // Paused sites can have a sidebar row without a saved login.
+        let matching = rows.count { $0.login != nil }
+        return "\(matching.formatted()) of \(saved)"
+    }
 }
 
 private struct LibraryView: View {
+    private static let safariChanges = LibraryChanges.safari.updates
     @Environment(\.scenePhase) private var phase
     @State private var sites: [SiteLogins] = []
     @State private var selected: AccountID?
@@ -179,6 +189,13 @@ private struct LibraryView: View {
                 if accounts.isEmpty {
                     Text(sites.isEmpty ? "No logins" : "No results").foregroundStyle(.secondary)
                 }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Text(AccountRow.countLabel(for: sites, rows: accounts, search: searched))
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    .background(.bar)
+                    .overlay(alignment: .top) { Divider() }
             }
             .navigationTitle("Logins")
             .searchable(text: $searched, placement: .sidebar, prompt: "Search")
@@ -247,6 +264,7 @@ private struct LibraryView: View {
         .disabled(busy)
         .overlay { if busy { ProgressView("Reading file…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
         .onAppear { reload() }
+        .onReceive(Self.safariChanges) { reload(fromSafari: true) }
         .onChange(of: phase) { _, newPhase in if newPhase == .active { reload() } }
         .sheet(item: $editor) { edit in
             EditLogin(edit: edit) { account in
@@ -295,11 +313,13 @@ private struct LibraryView: View {
         }
     }
 
-    private func reload(select account: AccountID? = nil) {
+    private func reload(select account: AccountID? = nil, fromSafari: Bool = false) {
         let id = UUID()
         reloadID = id
-        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: "com.asherbloom.Latch.Extension") { state, _ in
-            DispatchQueue.main.async { if reloadID == id { enabled = state?.isEnabled == true } }
+        if !fromSafari {
+            SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: "com.asherbloom.Latch.Extension") { state, _ in
+                DispatchQueue.main.async { if reloadID == id { enabled = state?.isEnabled == true } }
+            }
         }
         Task {
             let result = await Task.detached { Result { try Vault.shared.all() } }.value
@@ -308,6 +328,8 @@ private struct LibraryView: View {
                 sites = try result.get()
                 if let account { selected = account }
             } catch {
+                // Keep the last snapshot if Keychain is locked. Activation retries.
+                if fromSafari { return }
                 sites = []
                 issue = error.localizedDescription
             }

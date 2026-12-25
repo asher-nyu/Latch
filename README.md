@@ -13,7 +13,7 @@ Latch fills saved usernames and passwords on sign-in pages in Safari for Mac. Yo
 
 Starting in 1.0.5, **Automatically Save Logins** and **Automatically Update Latch** start on in setup. Confirm your choices with **Continue**. If 1.0.4 left no saved choice, Latch shows setup once. When you submit a supported form and Latch can identify a single account, it saves or updates that login in this Mac’s Keychain without asking each time. Different usernames stay separate. This also applies in Private Browsing where you’ve allowed access.
 
-The toolbar key briefly shows a checkmark when Latch saves the login. An exclamation point means the save failed. Latch can’t tell whether the site accepted your password. You can edit or delete an incorrect entry in Latch. Change **Latch → Automatically Save Logins** at any time.
+The toolbar key briefly shows a checkmark when Latch saves the login. An exclamation point means the save failed. Latch looks for signs that sign-in completed, including when the site loads a new account page at the same address. It cannot independently verify the password. You can edit or delete an incorrect entry in Latch. Change **Latch → Automatically Save Logins** at any time.
 
 ## Two-step sign-in
 
@@ -36,6 +36,8 @@ Starting in 1.0.3, Latch can fill a sign-in form embedded directly in a visible 
 If a form sends your login to a different website, Latch leaves it blank by default without prompting on page load. You can type and submit the form yourself. To enable autofill on a supported form, open the Latch key in Safari’s toolbar, review both addresses and choose **Always Allow This Form**. Approval covers one login for that exact page and destination. Revoke it in **Login Options**. Latch skips saving on these forms.
 
 ## Managing logins
+
+The sidebar updates when Safari saves a login, even while Latch is in the background. Two accounts on the same site count as two logins. When you search, the count shows how many logins match out of the total.
 
 Click the pin beside **Edit** or right-click a sidebar entry and choose **Pin Login**. Pinned entries appear first in the library and in search results. Pins are independent of your autofill default.
 
@@ -71,7 +73,9 @@ sh Tests/run.sh
 
 The WebKit checks use in-memory HTML, fictional accounts and a simulated Safari message bridge. The CSV and two-step sign-in checks use synthetic records. The library checks use offscreen views and a disposable pasteboard to test search, password masking and clipboard expiry. Run just these checks with `sh Tests/run-library-tests.sh`. The signed Keychain checks use separate, temporary test applications and a unique test access group. They require a development identity and a matching wildcard provisioning profile.
 
-For a live Safari check, use a dedicated HTTPS test site and fictional credentials. With **Automatically Save Logins** enabled, complete a successful test sign-in. Confirm Latch saved the login automatically, then revisit the sign-in page in a fresh Safari window. Verify both fields fill without clicking or submitting. Change the username and check that the previously filled password clears. Remove the test account afterward.
+Run `sh Tests/run-same-path-tests.sh` to exercise real HTTPS form submissions against a local server that simulates rejection and success at the same URL. The test uses a simulated Safari bridge and verifies that only the sign-in fields fill on a fresh visit.
+
+For a live Safari check, use an authorized test account. With **Automatically Save Logins** enabled, click **Log In** and confirm the website shows a signed-in state. Confirm Latch saved the login automatically, sign out, then revisit the sign-in page in a fresh Safari window. Verify both fields fill without clicking either one. Submit the autofilled form and confirm the website accepts it. Sign out and remove the test login from Latch afterward.
 
 ## Direct distribution
 

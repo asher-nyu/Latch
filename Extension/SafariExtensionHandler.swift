@@ -13,6 +13,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         let tab: SFSafariTab
         let origin: String
         let path: String
+        let documentID: String
         let kind: String
         let expiry: Date
     }
@@ -30,20 +31,21 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
               let id = info["id"] as? String, UUID(uuidString: id) != nil,
               let kind = info["kind"] as? String,
               ["username", "login", "password", "change", "signup"].contains(kind),
-              ["request", "step", "candidate", "finished"].contains(name) else { return }
+              ["request", "step", "candidate", "finished", "rejected"].contains(name) else { return }
 
         if name == "candidate" || name == "step" {
             guard let requestID = info["requestID"] as? String else { return }
             guard (name == "step") == (kind == "username") else { return }
-            func propose(in tab: SFSafariTab, path: String, verifiedSubmission: Bool) {
+            func propose(in tab: SFSafariTab, path: String, documentID: String?) {
                 guard let site = try? Vault.shared.safariSite(origin), !site.paused else { return }
                 let automatic = SavePreference.shared.isEnabled
-                guard verifiedSubmission || !automatic else { return }
+                guard documentID != nil || !automatic else { return }
                 if Self.flow.propose(tab: tab, site: site, id: id, kind: kind,
                                      username: info["username"] as? String ?? "",
                                      password: info["password"] as? String,
                                      automatic: automatic) != nil {
-                    Self.watchNavigation(tab: tab, id: id, original: page, start: origin, originalPath: path)
+                    Self.watchNavigation(tab: tab, id: id, original: page, start: origin,
+                                         originalPath: path, submittedDocument: documentID)
                 }
                 for seconds in [46, 121] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { Self.flow.expire() }
@@ -52,7 +54,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
             DispatchQueue.main.async {
                 if let request = Self.verified[requestID], request.expiry > Date(),
                    request.page == page, request.origin == origin, request.kind == kind {
-                    propose(in: request.tab, path: request.path, verifiedSubmission: true)
+                    propose(in: request.tab, path: request.path, documentID: request.documentID)
                     return
                 }
                 // Long-lived pages or a restarted extension can lose the
@@ -61,7 +63,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                     page.getPropertiesWithCompletionHandler { properties in
                         guard let properties, properties.isActive, let url = properties.url,
                               Site.origin(url.absoluteString) == origin else { return }
-                        DispatchQueue.main.async { propose(in: tab, path: url.path, verifiedSubmission: false) }
+                        DispatchQueue.main.async { propose(in: tab, path: url.path, documentID: nil) }
                     }
                 }
             }
@@ -75,8 +77,13 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                       Site.origin(url.absoluteString) == origin else { return }
                 DispatchQueue.main.async {
                     do {
-                        if name == "finished" {
+                        if name == "finished" || name == "rejected" {
                             guard Self.flow.pending(tab: tab, id: id)?.origin == origin else { return }
+                            if name == "rejected" {
+                                // A later navigation must never complete a rejected submission.
+                                _ = Self.flow.take(tab: tab, id: id)
+                                return
+                            }
                             Self.review(tab: tab, id: id)
                             return
                         }
@@ -101,12 +108,14 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                                 }
                                 site = limited
                             }
-                            if !site.paused && info["destination"] == nil {
+                            if !site.paused && info["destination"] == nil,
+                               let documentID = info["documentID"] as? String, UUID(uuidString: documentID) != nil {
                                 Self.verified = Self.verified.filter {
                                     $0.value.expiry > Date() && $0.value.tab != tab
                                 }
                                 Self.verified[id] = VerifiedRequest(page: page, tab: tab, origin: origin, path: url.path,
-                                                                    kind: kind, expiry: Date().addingTimeInterval(900))
+                                                                    documentID: documentID, kind: kind,
+                                                                    expiry: Date().addingTimeInterval(900))
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 901) { Self.verified[id] = nil }
                             }
                             Self.provide(site, kind: kind, page: page, tab: tab, id: id, info: info)
@@ -164,7 +173,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
     }
 
     private static func watchNavigation(tab: SFSafariTab, id: String, original: SFSafariPage,
-                                        start: String, originalPath: String) {
+                                        start: String, originalPath: String, submittedDocument: String?) {
         // For full document transitions the submitting page is already gone.
         // Do not keep the URL (which may contain one-time parameters) in a task.
         for delay in [1.25, 2.5, 5, 9, 16, 28] {
@@ -174,18 +183,20 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                     guard let page else { return }
                     page.getPropertiesWithCompletionHandler { properties in
                         guard let properties, properties.isActive, let url = properties.url,
-                              let destination = Site.origin(url.absoluteString),
-                              page != original || start != destination || originalPath != url.path else { return }
+                              let destination = Site.origin(url.absoluteString) else { return }
                         DispatchQueue.main.async {
                             guard flow.pending(tab: tab, id: id) != nil else { return }
                             if pending.automatic {
                                 // Redirects can lead right back to an error page.
                                 // Ask the landing page for status only, never for field values.
-                                guard destination == start else { return }
+                                // Safari can retain its page handle and URL on a successful POST.
+                                // The content script checks the document identity and the resulting UI.
+                                guard destination == start, let submittedDocument else { return }
                                 page.dispatchMessageToScript(withName: "checkCompletion", userInfo: [
+                                    "submittedDocument": submittedDocument,
                                     "origin": start, "id": id, "kind": pending.login.password == nil ? "username" : "login"
                                 ])
-                            } else {
+                            } else if page != original || start != destination || originalPath != url.path {
                                 review(tab: tab, id: id)
                             }
                         }

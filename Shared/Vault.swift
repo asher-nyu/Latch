@@ -1,6 +1,28 @@
 import Foundation
+import Combine
 import CryptoKit
 import Security
+
+/// A change hint only. Never send a site, account, credential or count.
+/// The receiver always reads its own Keychain and ignores message contents.
+struct LibraryChanges: Sendable {
+    static let safari = LibraryChanges(name: Notification.Name("com.asherbloom.Latch.libraryChanged"))
+    let name: Notification.Name
+
+    func post() {
+        // AppKit suspends ordinary delivery while Safari is in front.
+        DistributedNotificationCenter.default().postNotificationName(
+            name, object: nil, userInfo: nil, deliverImmediately: true
+        )
+    }
+
+    var updates: AnyPublisher<Void, Never> {
+        DistributedNotificationCenter.default().publisher(for: name)
+            .map { _ in () }
+            .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
+            .eraseToAnyPublisher()
+    }
+}
 
 struct PasswordHistoryEntry: Codable, Identifiable, Equatable {
     let id: UUID
@@ -304,6 +326,9 @@ struct Vault {
         }
         if status == errSecItemNotFound || status == errSecDuplicateItem { throw VaultError.changed }
         guard status == errSecSuccess else { throw VaultError.status(status) }
+        if Bundle.main.bundleIdentifier == "com.asherbloom.Latch.Extension" {
+            LibraryChanges.safari.post()
+        }
     }
 
     func save(_ login: Login, for origin: String, replacing old: Login? = nil) throws {

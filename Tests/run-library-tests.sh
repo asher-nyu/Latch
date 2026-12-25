@@ -9,7 +9,8 @@ trap 'rm -r "$work"' EXIT
 # state and record password changes. Exclude both the app entry point and Vault.
 {
     echo 'import Foundation'
-    awk '/^struct (AccountID|AccountRow|PasswordHistoryEntry|Login|SiteLogins):/ { emit=1 }
+    echo 'import Combine'
+    awk '/^struct (AccountID|AccountRow|PasswordHistoryEntry|Login|SiteLogins|LibraryChanges):/ { emit=1 }
          emit { print }
          /^}/ { emit=0 }' Shared/Vault.swift App/LatchApp.swift
     cat App/LoginDetail.swift Tests/LibraryTests.swift

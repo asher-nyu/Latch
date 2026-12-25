@@ -13,12 +13,20 @@ private extension LoginDetail {
 @main @MainActor
 enum LibraryTests {
     static func main() throws {
+        if CommandLine.arguments.count == 2, let id = UUID(uuidString: CommandLine.arguments[1]) {
+            let changes = testChanges(id)
+            changes.post()
+            changes.post()
+            return
+        }
         NSApplication.shared.setActivationPolicy(.prohibited)
         checkSearch()
+        checkLoginCount()
+        try checkBackgroundRefresh()
         checkPinnedOrder()
         checkPasteboard()
         try checkDetail()
-        print("Search, pinned login order, clipboard expiry and masked login detail checks passed.")
+        print("Search, saved login counts, background refresh, pinned login order, clipboard expiry and masked login detail checks passed.")
     }
 
     private static func checkSearch() {
@@ -37,6 +45,69 @@ enum LibraryTests {
         precondition(search("hidden-fixture").isEmpty, "Passwords must not be searchable")
         precondition(AccountRow.rows(for: [fixture("example").site], search: "first-example").isEmpty,
                      "Previous passwords must not be searchable")
+    }
+
+    private static func checkLoginCount() {
+        func label(_ sites: [SiteLogins], search: String = "") -> String {
+            let rows = AccountRow.rows(for: sites, search: search)
+            return AccountRow.countLabel(for: sites, rows: rows, search: search)
+        }
+        let empty = SiteLogins(origin: "https://paused.test", paused: true)
+        let work = SiteLogins(origin: "https://work.test", logins: [Login(username: "zoe", password: nil)],
+                              paused: true, pinnedAccounts: ["zoe"])
+        let sites = [empty, work, fixture("count").site]
+        precondition(label([]) == "0 saved logins")
+        precondition(label([empty]) == "0 saved logins")
+        precondition(label([work]) == "1 saved login")
+        precondition(label([work], search: "missing") == "0 of 1 saved login")
+        precondition(label(sites, search: " \n") == "3 saved logins")
+        precondition(label(sites, search: "ZOe") == "2 of 3 saved logins")
+        precondition(label(sites, search: "test") == "3 of 3 saved logins")
+        precondition(label(sites, search: "paused") == "0 of 3 saved logins")
+        precondition(label(sites, search: "missing") == "0 of 3 saved logins")
+    }
+
+    private static func testChanges(_ id: UUID) -> LibraryChanges {
+        LibraryChanges(name: Notification.Name("LibraryTests.\(id.uuidString)"))
+    }
+
+    private static func checkBackgroundRefresh() throws {
+        let id = UUID()
+        let changes = testChanges(id)
+        let center = DistributedNotificationCenter.default()
+        // AppKit suspends normal distributed notifications while the app is inactive.
+        let previous = center.suspended
+        center.suspended = true
+        defer { center.suspended = previous }
+
+        var signals = 0
+        let observer = center.publisher(for: changes.name).sink { message in
+            precondition(message.object == nil && message.userInfo == nil, "A refresh must carry no login data")
+            signals += 1
+        }
+        var labels = [String]()
+        let refresh = changes.updates.sink {
+            precondition(!NSApplication.shared.isActive && Thread.isMainThread)
+            let sites = [fixture("refresh").site]
+            let rows = AccountRow.rows(for: sites, search: "zoe")
+            labels.append(AccountRow.countLabel(for: sites, rows: rows, search: "zoe"))
+        }
+        defer { observer.cancel(); refresh.cancel() }
+
+        // Post from a separate process, just as the Safari extension does.
+        let sender = Process()
+        sender.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        sender.arguments = [id.uuidString]
+        try sender.run()
+        sender.waitUntilExit()
+        precondition(sender.terminationStatus == 0)
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while labels.isEmpty && Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        precondition(signals == 2, "Both changes must arrive while Latch is inactive")
+        precondition(labels == ["1 of 2 saved logins"], "A burst of saves should refresh filtered counts once")
     }
 
     private static func checkPinnedOrder() {

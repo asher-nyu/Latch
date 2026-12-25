@@ -3,6 +3,9 @@
 
     if (window !== window.top || location.protocol !== "https:" || !globalThis.LatchForms) return;
     const origin = location.origin;
+    // A full login POST can replace the document without changing its URL.
+    // This nonce lives only in Safari's isolated script world for this document.
+    const documentID = crypto.randomUUID();
     const inserted = new WeakMap();
     const edited = new WeakSet();
     const lastTyped = new WeakMap();
@@ -30,10 +33,21 @@
     const identity = model => nameOf(model) || previousName(model);
     const accountMatches = (model, name) => !identity(model) || identity(model) === name;
 
-    function loginForm() {
+    function belongsTo(button, model) {
+        if (button.form) return button.form === model.form;
+        return button === model.adjacent || model.form.contains(button);
+    }
+
+    function loginForm(submitter = null) {
         if (!ready()) return null;
         const forms = LatchForms.analyze(document, true, observePopup);
         if (forms.length <= 1) return forms[0] || null;
+        // A button can move focus before click, especially when a login and
+        // a signup share a page. Retain only the already active, rechecked form.
+        const control = submitter || document.activeElement;
+        if (active && control?.matches("button, [role=button], input[type=submit], input[type=image], input[type=checkbox]")) {
+            return forms.find(m => same(m, active) && belongsTo(control, m)) || null;
+        }
         const focus = document.activeElement;
         if (focus !== document.body) {
             return forms.find(m => [m.username, m.password, m.newPassword].includes(focus)) || null;
@@ -59,7 +73,7 @@
         const username = identity(model);
         latestRequest = { id, model, username, manual };
         post("request", {
-            id, kind: model.kind, username, manual,
+            id, documentID, kind: model.kind, username, manual,
             ...(model.destination ? { destination: model.destination, source: model.source } : {}),
             wantsPassword: Boolean(model.password && !model.password.value && !model.newPassword &&
                 (manual || !edited.has(model.password)))
@@ -200,7 +214,9 @@
     function submissionState(doc) {
         const shown = selector => Array.from(doc.querySelectorAll(selector))
             .some(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-        if (shown('[aria-invalid=true], [role=alert]:not(:empty)')) return "failed";
+        if (shown('[aria-invalid=true]') || Array.from(doc.querySelectorAll('[role=alert]')).some(alert =>
+            alert.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+            (alert.textContent.trim() || alert.querySelector('img,svg,[aria-label]')))) return "failed";
         if (shown('[aria-busy=true], [role=progressbar], input[type=password]')) return "pending";
         return "clear";
     }
@@ -208,11 +224,24 @@
     // A redirect can render another sign-in form or an error. The extension
     // only needs a status signal, never any text from the destination page.
     function checkLandingPage(info) {
-        const clear = () => ready() && document.readyState === "complete" &&
-            submissionState(document) === "clear" && !LatchForms.analyze(document, true).length;
-        if (!info.id || !clear()) return;
+        // Only a new document may answer a navigation probe. In-place sign-ins
+        // must instead pass completionCheck for the actual submitted field.
+        if (!info.id || !info.submittedDocument || info.submittedDocument === documentID) return;
+        const status = () => {
+            if (!ready() || document.readyState !== "complete") return "pending";
+            const state = submissionState(document);
+            if (state === "failed") return state;
+            const forms = LatchForms.analyze(document, true);
+            if (forms.some(m => m.kind === "login")) return "failed";
+            return forms.length ? "pending" : state;
+        };
+        const before = status();
+        if (before === "pending") return;
         setTimeout(() => {
-            if (clear()) post("finished", { id: info.id, kind: info.kind });
+            const after = status();
+            if (after === "failed") post("rejected", { id: info.id, kind: info.kind });
+            else if (before === "clear" && after === "clear")
+                post("finished", { id: info.id, kind: info.kind });
         }, 500);
     }
 
@@ -225,7 +254,11 @@
                 const doc = attempted.field.ownerDocument;
                 const current = doc.defaultView ? doc : document;
                 const state = submissionState(current);
-                if (state === "failed") { attempted = null; return; }
+                if (state === "failed") {
+                    post("rejected", { id, kind: attempted.kind });
+                    attempted = null;
+                    return;
+                }
                 const stillHere = attempted.field.isConnected && doc.defaultView &&
                     attempted.field.checkVisibility({opacityProperty:true, visibilityProperty:true});
                 absent = state !== "clear" || stillHere ? 0 : absent + 1;
@@ -239,13 +272,13 @@
 
     function submitIntent(event) {
         if (!event.isTrusted || !ready() || !verified || pending?.paused) return;
-        const model = loginForm();
-        if (!model || !same(model, active) || model.destination) return;
         const target = event.target;
-        let button;
+        const button = event.type === "click"
+            ? target.closest("button, [role=button], input[type=submit], input[type=image]") : null;
+        const model = loginForm(button);
+        if (!model || !same(model, active) || model.destination) return;
         if (event.type === "click") {
-            button = target.closest("button, [role=button], input[type=submit], input[type=image]");
-            if (!button || !(button.form === model.form || model.form.contains(button) || button === model.adjacent)) return;
+            if (!button || !belongsTo(button, model)) return;
         } else {
             if (event.key !== "Enter" || event.isComposing || event.repeat ||
                 ![model.username, field(model)].includes(target)) return;

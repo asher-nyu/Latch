@@ -7,6 +7,7 @@ python3 -B Tests/ReleaseTests.py
 swift Tests/FormsTests.swift
 swift Tests/ContentTests.swift
 sh Tests/run-popup-tests.sh
+sh Tests/run-same-path-tests.sh
 swiftc -D APPLE_IMPORT_TESTS Shared/Site.swift App/AppleImport.swift Tests/AppleImportTests.swift -o "$tempdir/import"
 "$tempdir/import"
 python3 Tests/run-vault-tests.py

@@ -66,6 +66,28 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         // while leaving WebKit's actual field events and layout in place.
         _ = try await evaluate(Self.safariStub + "\n" + source)
         try await verify(Self.scenarios)
+        for control in ["button", "[type=checkbox]"] {
+            try await submit("login next to registration with focused " + control, prepare: """
+                mount(storeLogin.replace('>Log in</button>', '><span>Log in</span></button><input type=checkbox>') + storeRegister);
+                reply(emptyVault);
+                typeText(user(), profile);
+                typeText(secret(), pass + " ");
+                document.querySelector("\(control)").focus();
+                await pause(200);
+                """, verify: """
+                check("only the login and its literal password are proposed", candidateMatches("login", profile, pass+" "));
+                check("no registration field modified", !newSecret().value && !document.getElementById("reg_email").value);
+                check("submission still needs completion", !messages("finished").length && submits === 1);
+                """)
+        }
+        try await submit("different form owns submitter", prepare: """
+            mount(storeLogin.replace('<button', '<button form="other"') + storeRegister.replace('<form', '<form id="other"'));
+            reply(emptyVault);
+            typeText(user(), profile);
+            typeText(secret(), pass);
+            """, verify: """
+            check("foreign submit never proposes the login", !candidate);
+            """)
         try await submit("Zoom sibling Next", prepare: """
             mount(zoom);
             reply();
@@ -636,28 +658,44 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         ["busy page", '<main aria-busy="true">Loading</main>']
     ]) {
         mount(markup);
-        deliver("checkCompletion", {id: "landing", kind: "login"});
+        deliver("checkCompletion", {id: "landing", kind: "login", submittedDocument:crypto.randomUUID()});
         await pause(560);
-        check("landing page waits on " + name, onlyRequests());
+        check("landing page cannot confirm " + name, !messages("finished").length);
     }
     mount("<main>Welcome</main>");
-    deliver("checkCompletion", {id: "delayed", kind: "login"});
+    deliver("checkCompletion", {id: "delayed", kind: "login", submittedDocument:crypto.randomUUID()});
     document.body.innerHTML = login;
     await pause(580);
-    check("late login form prevents completion", onlyRequests());
+    check("late login form prevents completion", !messages("finished").length && messages("rejected").length===1);
     mount("<main>Welcome</main>");
-    deliver("checkCompletion", {id: "other", kind: "login", origin: "https://other.invalid"});
-    deliver("checkCompletion", {id: "hidden", kind: "login"});
+    deliver("checkCompletion", {id: "other", kind: "login", origin: "https://other.invalid", submittedDocument:crypto.randomUUID()});
+    deliver("checkCompletion", {id: "hidden", kind: "login", submittedDocument:crypto.randomUUID()});
     globalThis.tabState = "hidden";
     await pause(600);
     check("other origin and background tab do not finish", onlyRequests());
     globalThis.tabState = "visible";
-    deliver("checkCompletion", {id: "landing", kind: "login"});
+    mount(login);
+    const here = current()?.documentID;
+    check("lookup identifies this document", typeof here === "string" && here.length > 0);
+    mount("<main>Welcome</main>");
+    deliver("checkCompletion", {id: "original", kind: "login", submittedDocument:here});
+    await pause(600);
+    check("navigation poll cannot complete the original document", !messages("finished").length);
+    deliver("checkCompletion", {id: "landing", kind: "login", submittedDocument:crypto.randomUUID()});
     await pause(600);
     const completed = messages("finished");
     check("clear landing returns only its status", completed.length === 1 &&
         completed[0].id === "landing" && completed[0].kind === "login" &&
         Object.keys(completed[0]).sort().join() === "id,kind,name,origin");
+    mount('<main><div role="alert">   </div><a href="/logout">Log out</a></main>');
+    deliver("checkCompletion", {id:"new-page", kind:"login", submittedDocument:crypto.randomUUID()});
+    await pause(600);
+    check("empty alert placeholder on a successful return", messages("finished").length === 1);
+    mount(storeLogin + storeRegister + '<p role="alert">Login failed</p>');
+    deliver("checkCompletion", {id:"rejected", kind:"login", submittedDocument:crypto.randomUUID()});
+    await pause(600);
+    check("failed login discards the matching proposal", !messages("finished").length &&
+        messages("rejected").length === 1 && messages("rejected")[0].id === "rejected");
 
     for (const method of ["events", "click", "requestSubmit"]) {
         enterLogin();
@@ -678,7 +716,7 @@ MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.prohibited)
     let checks = ContentTests()
     checks.run()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 55) {
         print("WebKit integration tests timed out.")
         exit(1)
     }
