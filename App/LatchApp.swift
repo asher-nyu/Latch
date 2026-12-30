@@ -109,8 +109,10 @@ struct AccountID: Hashable {
 struct AccountRow: Identifiable {
     let site: SiteLogins
     let login: Login?
+    var compactDomain: String?
     var id: AccountID { AccountID(origin: site.origin, username: login?.username) }
     var host: String { Site.label(site.origin) }
+    var sidebarHost: String { compactDomain ?? host }
     var isPinned: Bool {
         guard let login else { return false }
         return site.pinnedAccounts?.contains(login.username) == true
@@ -119,12 +121,26 @@ struct AccountRow: Identifiable {
 
     static func rows(for sites: [SiteLogins], search: String) -> [AccountRow] {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = sites.flatMap { site -> [AccountRow] in
-            let match = term.isEmpty || site.origin.localizedCaseInsensitiveContains(term)
-            if site.logins.isEmpty { return match ? [AccountRow(site: site, login: nil)] : [] }
+        let query = term.lowercased()
+        let www = query.hasPrefix("www.") ? "https://" + query : query
+        let wwwRoot = www.hasPrefix("https://www.") ? Site.wwwCounterpart(www).map(Site.label) : nil
+
+        // Resolve ambiguity across the whole library so filtering never hides
+        // which exact host a login belongs to when several share a domain.
+        var originsByRoot = [String: Set<String>]()
+        let roots = sites.map { site -> String? in
+            guard let root = Site.rootDomain(site.origin) else { return nil }
+            originsByRoot[root, default: []].insert(site.origin)
+            return root
+        }
+        let matches = zip(sites, roots).flatMap { site, root -> [AccountRow] in
+            let match = term.isEmpty || site.origin.localizedCaseInsensitiveContains(term) ||
+                (wwwRoot != nil && root == wwwRoot)
+            let compact = root.flatMap { originsByRoot[$0]?.count == 1 ? $0 : nil }
+            if site.logins.isEmpty { return match ? [AccountRow(site: site, login: nil, compactDomain: compact)] : [] }
             return site.logins.filter { match || $0.username.localizedCaseInsensitiveContains(term) }
                 .sorted { $0.username.localizedStandardCompare($1.username) == .orderedAscending }
-                .map { AccountRow(site: site, login: $0) }
+                .map { AccountRow(site: site, login: $0, compactDomain: compact) }
         }
         return matches.filter(\.isPinned) + matches.filter { !$0.isPinned }
     }
@@ -162,7 +178,8 @@ private struct LibraryView: View {
                 HStack(spacing: 10) {
                     SiteMark(host: row.host, size: 30)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(row.host).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text(row.sidebarHost).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            .help(row.host)
                         Text(row.login?.username ?? "Paused").foregroundStyle(.secondary)
                             .font(.callout).lineLimit(1).truncationMode(.middle).privacySensitive()
                     }

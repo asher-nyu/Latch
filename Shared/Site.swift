@@ -74,6 +74,24 @@ nonisolated enum Site {
         String(origin.dropFirst(8))
     }
 
+    /// Registrable domain, including private suffix boundaries. Always keep
+    /// the original HTTPS origin for credential lookup and storage.
+    static func rootDomain(_ origin: String) -> String? {
+        guard Site.origin(origin) == origin else { return nil }
+        let host = label(origin)
+        guard !host.contains(":"), !host.contains("_") else { return nil }
+        let labels = host.split(separator: ".")
+        guard labels.last?.allSatisfy(\.isNumber) == false,
+              let length = suffixLength(host), labels.count > length else { return nil }
+        return labels.suffix(length + 1).joined(separator: ".")
+    }
+
+    /// Same-origin frames are handled separately. Two unknown domains never match.
+    static func canEmbedLogin(parent: String, account: String) -> Bool {
+        guard parent != account, let root = rootDomain(parent) else { return false }
+        return rootDomain(account) == root
+    }
+
     /// A cross-site POST needs a separate user grant for this precise pair.
     /// Never store session parameters, userinfo or fragments in a rule.
     struct FormRoute: Codable, Equatable {

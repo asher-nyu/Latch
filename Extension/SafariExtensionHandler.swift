@@ -16,9 +16,89 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         let documentID: String
         let kind: String
         let expiry: Date
+        var parentOrigin: String?
+        var previousLookup: (id: String, until: Date)?
+        var filled: (username: String, changedAt: Date?)?
+    }
+
+    // Expose a short-lived explanation via the existing empty-state help.
+    // No login data, site text, or verification codes are logged or stored.
+    private enum SaveStage: String {
+        case frame = "An embedded login requested a visibility check."
+        case identifier = "The email step was recognized."
+        case submitted = "The password was submitted. A completed password step has not been confirmed."
+        case checkingProfile = "The account page opened. Waiting for confirmation of sign-in."
+        case returned = "The sign-in form reappeared before Latch could confirm the login."
+        case profileAlert = "The account page displayed an alert before Latch could confirm the login."
+        case rejected = "The sign-in page indicated an error."
+        case skipped = "The submitted login could not be matched safely."
+        case storage = "Latch could not save the login to Keychain."
+    }
+
+    // A new document can replace the verified lookup before the user returns
+    // to the form. Keep only the short-lived diagnostic separate from it.
+    private static var progress: [SFSafariTab: (origin: String, stage: SaveStage, until: Date)] = [:]
+    private static func mark(_ stage: SaveStage?, tab: SFSafariTab, origin: String) {
+        progress[tab] = stage.map { (origin, $0, Date().addingTimeInterval(180)) }
+        if stage != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 181) {
+                progress = progress.filter { $0.value.until > Date() }
+            }
+        }
     }
     private static var verified = [String: VerifiedRequest]()
+    // The Safari page belongs to the parent. Its isolated script can confirm
+    // which frame is visible, but cannot select the account host for a lookup.
+    private struct DialogLookup {
+        let page: SFSafariPage
+        let tab: SFSafariTab
+        let parent: String
+        let parentPath: String
+        let account: String
+        let path: String
+        let document: String
+        let until: Date
+        let request: [String: Any]
+    }
+    private static var dialogs = [String: DialogLookup]()
+    // Only this exact active page may respond to a status-only account
+    // check. Scope its lifetime to the submitted offer, without retaining URLs.
+    private struct AccountProbe {
+        let id: String
+        let page: SFSafariPage
+        let origin: String
+        let path: String
+    }
+    private static var accountProbes = [SFSafariTab: AccountProbe]()
     private static var reviewable: [SFSafariTab: (page: SFSafariPage, route: Site.FormRoute, until: Date)] = [:]
+
+    // Explain the last field match on demand. Reuse the tab's short-lived
+    // verification rather than logging site visits, field values or accounts.
+    fileprivate static func detectionHelp(in tab: SFSafariTab, page: SFSafariPage, url: URL) -> String {
+        guard let origin = Site.origin(url.absoluteString) else { return "" }
+        guard let match = verified.values.first(where: {
+            $0.tab == tab && $0.page == page && $0.expiry > Date() &&
+            ($0.parentOrigin == origin || ($0.parentOrigin == nil && $0.path == url.path && $0.origin == origin))
+        }) else {
+            if let event = progress[tab], event.until > Date(), event.origin == origin, event.stage == .frame {
+                return event.stage.rawValue
+            }
+            return "No recent sign-in field match on this page."
+        }
+        let field: String
+        switch match.kind {
+        case "username": field = "Last detected a username field on this page."
+        case "login": field = "Last detected username and password fields on this page."
+        case "password": field = "Last detected a password field on this page."
+        case "signup": field = "Last detected an account creation form on this page."
+        default: field = "Last detected a password change form on this page."
+        }
+        let saving = SavePreference.shared.isEnabled ? "Automatic saving is on." : "Automatic saving is off."
+        let status = progress[tab].flatMap {
+            $0.origin == match.origin && $0.until > Date() && $0.stage != .frame ? $0.stage.rawValue : nil
+        }
+        return [field, saving, status].compactMap { $0 }.joined(separator: " ")
+    }
 
     static func form(in tab: SFSafariTab, page: SFSafariPage, url: URL) -> Site.FormRoute? {
         guard let item = reviewable[tab], item.page == page, item.until > Date(),
@@ -26,37 +106,149 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         return item.route
     }
 
+    private static func dialogMessage(_ name: String, page: SFSafariPage, origin: String,
+                                      id: String, info: [String: Any]) {
+        page.getContainingTab { tab in
+            page.getPropertiesWithCompletionHandler { properties in
+                guard let properties, properties.isActive, let url = properties.url,
+                      let parent = Site.origin(url.absoluteString) else { return }
+                DispatchQueue.main.async {
+                    if name == "dialogReady" {
+                        guard info.count == 2, parent == origin, let item = dialogs[id],
+                              item.page == page, item.tab == tab, item.parent == parent,
+                              item.parentPath == url.path, item.until > Date() else { return }
+                        dialogs[id] = nil
+                        guard let parentSite = try? Vault.shared.site(parent), !parentSite.paused,
+                              let site = try? Vault.shared.safariSite(item.account), !site.paused else { return }
+                        authorize(page: page, tab: tab, id: id, origin: item.account, path: item.path,
+                                  document: item.document, kind: "login", info: item.request, parent: parent)
+                        provide(site, kind: "login", page: page, tab: tab, id: id, info: item.request)
+                        return
+                    }
+                    guard name == "request", info["kind"] as? String == "login",
+                          info["parentOrigin"] as? String == parent,
+                          Site.canEmbedLogin(parent: parent, account: origin),
+                          info["source"] == nil, info["destination"] == nil, info["password"] == nil,
+                          let document = info["documentID"] as? String, UUID(uuidString: document) != nil,
+                          let path = info["accountPath"] as? String, path.hasPrefix("/"), path.utf8.count <= 2048,
+                          let index = info["frameIndex"] as? Int, (0..<1024).contains(index),
+                          let points = info["points"] as? [Int], points.count == 4,
+                          points.allSatisfy({ (1...65535).contains($0) }) else { return }
+                    dialogs = dialogs.filter { $0.value.until > Date() && $0.value.tab != tab }
+                    mark(.frame, tab: tab, origin: parent)
+                    dialogs[id] = DialogLookup(page: page, tab: tab, parent: parent, parentPath: url.path,
+                                               account: origin, path: path, document: document,
+                                               until: Date().addingTimeInterval(2), request: info)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { dialogs[id] = nil }
+                    page.dispatchMessageToScript(withName: "checkDialog", userInfo: [
+                        "origin": parent, "id": id, "accountOrigin": origin,
+                        "frameIndex": index, "points": points
+                    ])
+                }
+            }
+        }
+    }
+
+    private static func authorize(page: SFSafariPage, tab: SFSafariTab, id: String, origin: String,
+                                  path: String, document: String, kind: String, info: [String: Any],
+                                  parent: String? = nil) {
+        if kind == "login", flow.returnedToLogin(tab: tab, origin: origin, path: path, document: document) {
+            accountProbes[tab] = nil
+            mark(.returned, tab: tab, origin: origin)
+        }
+        var previous: (id: String, until: Date)?
+        if kind == "login", info["manual"] as? Bool != true,
+           let key = info["acknowledgedID"] as? String, let old = verified[key],
+           old.tab == tab, old.page == page, old.documentID == document, old.parentOrigin == parent,
+           old.kind == kind, old.origin == origin, old.path == path, old.expiry > Date() {
+            previous = (key, min(old.expiry, Date().addingTimeInterval(3)))
+        }
+        verified = verified.filter { $0.value.expiry > Date() && $0.value.tab != tab }
+        verified[id] = VerifiedRequest(page: page, tab: tab, origin: origin, path: path, documentID: document,
+                                       kind: kind, expiry: Date().addingTimeInterval(900),
+                                       parentOrigin: parent, previousLookup: previous)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 901) { verified[id] = nil }
+    }
+
     override func messageReceived(withName name: String, from page: SFSafariPage, userInfo: [String: Any]?) {
         guard let info = userInfo, let origin = info["origin"] as? String,
-              let id = info["id"] as? String, UUID(uuidString: id) != nil,
-              let kind = info["kind"] as? String,
+              let id = info["id"] as? String, UUID(uuidString: id) != nil else { return }
+        if name == "dialogReady" || (name == "request" && info["parentOrigin"] != nil) {
+            Self.dialogMessage(name, page: page, origin: origin, id: id, info: info)
+            return
+        }
+        if name == "accountReady" {
+            // The landing script can ask for a check but cannot supply a
+            // submission ID or authorize a save. Re-read Safari's current URL.
+            guard info.count == 2, SiteLogins(origin: origin).standaloneSignIn != nil else { return }
+            page.getContainingTab { tab in
+                page.getPropertiesWithCompletionHandler { properties in
+                    guard let properties, properties.isActive, let url = properties.url,
+                          Site.origin(url.absoluteString) == origin else { return }
+                    DispatchQueue.main.async {
+                        guard let pending = Self.flow.accountReturn(tab: tab, to: url, document: id) else { return }
+                        Self.checkAccountPage(tab: tab, page: page, url: url, pending: pending)
+                    }
+                }
+            }
+            return
+        }
+        guard let kind = info["kind"] as? String,
               ["username", "login", "password", "change", "signup"].contains(kind),
-              ["request", "step", "candidate", "finished", "rejected"].contains(name) else { return }
+              ["request", "step", "candidate", "used", "finished", "rejected"].contains(name) else { return }
 
-        if name == "candidate" || name == "step" {
+        if name == "candidate" || name == "step" || name == "used" {
             guard let requestID = info["requestID"] as? String else { return }
             guard (name == "step") == (kind == "username") else { return }
-            func propose(in tab: SFSafariTab, path: String, documentID: String?) {
+            func propose(in tab: SFSafariTab, path: String, documentID: String?, parent: String? = nil) {
                 guard let site = try? Vault.shared.safariSite(origin), !site.paused else { return }
                 let automatic = SavePreference.shared.isEnabled
                 guard documentID != nil || !automatic else { return }
+                var username = info["username"] as? String ?? ""
+                var password = info["password"] as? String
+                if name == "used" {
+                    // Only a verified fill for this page can identify an unchanged login.
+                    guard documentID != nil, kind == "password" || kind == "login",
+                          let filled = Self.verified[requestID]?.filled,
+                          let login = site.match(username: filled.username), login.password != nil,
+                          login.passwordChangedAt == filled.changedAt else { return }
+                    username = login.username
+                    password = login.password
+                }
                 if Self.flow.propose(tab: tab, site: site, id: id, kind: kind,
-                                     username: info["username"] as? String ?? "",
-                                     password: info["password"] as? String,
-                                     automatic: automatic) != nil {
+                                     username: username, password: password,
+                                     usernameEdited: name != "used" && info["usernameEdited"] as? Bool == true,
+                                     automatic: automatic, verifiedPath: documentID == nil ? nil : path,
+                                     submittedDocument: documentID, embeddingOrigin: parent) != nil {
+                    Self.accountProbes[tab] = nil
+                    Self.mark(name == "step" ? .identifier : .submitted, tab: tab, origin: origin)
                     Self.watchNavigation(tab: tab, id: id, original: page, start: origin,
-                                         originalPath: path, submittedDocument: documentID)
+                                         originalPath: path)
+                } else if name == "candidate" && site.logins.isEmpty {
+                    Self.mark(.skipped, tab: tab, origin: origin)
                 }
                 for seconds in [46, 121] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { Self.flow.expire() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) {
+                        Self.flow.expire()
+                        if Self.accountProbes[tab]?.id == id { Self.accountProbes[tab] = nil }
+                    }
                 }
             }
             DispatchQueue.main.async {
-                if let request = Self.verified[requestID], request.expiry > Date(),
+                // A click can arrive between the second username lookup and
+                // its reply. Acknowledge only its own verified predecessor,
+                // for this document's save proposal, never for a fill.
+                let previous = name == "candidate" && kind == "login" ? Self.verified.values.first {
+                    $0.page == page && $0.previousLookup?.id == requestID &&
+                    ($0.previousLookup?.until ?? .distantPast) > Date()
+                } : nil
+                if let request = Self.verified[requestID] ?? previous, request.expiry > Date(),
                    request.page == page, request.origin == origin, request.kind == kind {
-                    propose(in: request.tab, path: request.path, documentID: request.documentID)
+                    propose(in: request.tab, path: request.path, documentID: request.documentID,
+                            parent: request.parentOrigin)
                     return
                 }
+                guard name != "used" else { return }
                 // Long-lived pages or a restarted extension can lose the
                 // original request. Re-check the active page in that case.
                 page.getContainingTab { tab in
@@ -78,10 +270,26 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                 DispatchQueue.main.async {
                     do {
                         if name == "finished" || name == "rejected" {
-                            guard Self.flow.pending(tab: tab, id: id)?.origin == origin else { return }
+                            guard let pending = Self.flow.pending(tab: tab, id: id) else { return }
+                            if origin != pending.origin {
+                                guard kind == "login", info["accountReturn"] as? Bool == true,
+                                      pending.allowsAccountReturn(to: url),
+                                      let probe = Self.accountProbes[tab], probe.id == id,
+                                      probe.page == page, probe.origin == origin, probe.path == url.path,
+                                      try !Vault.shared.safariSite(origin).paused else { return }
+                            } else if info["accountReturn"] != nil ||
+                                      (pending.requiresAccountReturn && name == "finished") {
+                                // An empty intermediate document on the login host
+                                // cannot attest to the state of the destination.
+                                return
+                            }
+                            Self.accountProbes[tab] = nil
                             if name == "rejected" {
                                 // A later navigation must never complete a rejected submission.
                                 _ = Self.flow.take(tab: tab, id: id)
+                                let reason: SaveStage = info["returnedForm"] as? Bool == true
+                                    ? .returned : (origin == pending.origin ? .rejected : .profileAlert)
+                                Self.mark(reason, tab: tab, origin: pending.origin)
                                 return
                             }
                             Self.review(tab: tab, id: id)
@@ -110,13 +318,8 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                             }
                             if !site.paused && info["destination"] == nil,
                                let documentID = info["documentID"] as? String, UUID(uuidString: documentID) != nil {
-                                Self.verified = Self.verified.filter {
-                                    $0.value.expiry > Date() && $0.value.tab != tab
-                                }
-                                Self.verified[id] = VerifiedRequest(page: page, tab: tab, origin: origin, path: url.path,
-                                                                    documentID: documentID, kind: kind,
-                                                                    expiry: Date().addingTimeInterval(900))
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 901) { Self.verified[id] = nil }
+                                Self.authorize(page: page, tab: tab, id: id, origin: origin, path: url.path,
+                                               document: documentID, kind: kind, info: info)
                             }
                             Self.provide(site, kind: kind, page: page, tab: tab, id: id, info: info)
                         }
@@ -144,13 +347,18 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
             result["source"] = source
             result["allowSave"] = false
         }
-        var username = flow.lookup(tab: tab, site: site, kind: kind, hint: info["username"] as? String ?? "")
+        let hint = info["username"] as? String ?? ""
+        // Never carry an identifier from an earlier step onto an external form.
+        let external = info["destination"] != nil
+        var username = flow.lookup(tab: tab, site: site, kind: kind, hint: hint,
+                                   usernameEdited: external || info["usernameEdited"] as? Bool == true)
         if manual {
             guard let choice = selected, choice.page == page, choice.origin == site.origin,
                   choice.until > Date() else {
                 page.dispatchMessageToScript(withName: "result", userInfo: result)
                 return
             }
+            flow.cancel(tab: tab)
             username = choice.username
             selected = nil
         }
@@ -161,40 +369,65 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                 if ["login", "password"].contains(kind), info["wantsPassword"] as? Bool == true,
                    let password = login.password {
                     result["password"] = password
+                    if !external && site.logins.count > 1 {
+                        verified[id]?.filled = (login.username, login.passwordChangedAt)
+                    }
                 }
-            } else if kind == "password", !username.isEmpty {
+            } else if !username.isEmpty, !external,
+                      kind == "password" || (kind == "login" && hint.isEmpty && !manual) {
                 // A first-time two-step login hasn't been saved yet.
                 result["account"] = username
-            } else if !manual, site.needsAccountChoice(kind: kind, username: username) {
-                panel.requestChoice(tab: tab, page: page, origin: site.origin)
             }
         }
         page.dispatchMessageToScript(withName: "result", userInfo: result)
     }
 
+    private static func checkAccountPage(tab: SFSafariTab, page: SFSafariPage, url: URL,
+                                         pending: SignInFlow<SFSafariTab>.Offer) {
+        guard pending.allowsAccountReturn(to: url), let submitted = pending.submittedDocument,
+              let destination = Site.origin(url.absoluteString),
+              let landing = try? Vault.shared.safariSite(destination), !landing.paused else { return }
+        if accountProbes[tab]?.id != pending.id {
+            mark(.checkingProfile, tab: tab, origin: pending.origin)
+        }
+        accountProbes[tab] = AccountProbe(id: pending.id, page: page, origin: destination, path: url.path)
+        var check: [String: Any] = [
+            "submittedDocument": submitted, "origin": destination, "id": pending.id,
+            "kind": "login", "accountReturn": true
+        ]
+        if pending.embeddingOrigin == destination && pending.origin != "https://accounts.shutterstock.com" {
+            check["dialogOrigin"] = pending.origin
+        }
+        page.dispatchMessageToScript(withName: "checkCompletion", userInfo: check)
+    }
+
     private static func watchNavigation(tab: SFSafariTab, id: String, original: SFSafariPage,
-                                        start: String, originalPath: String, submittedDocument: String?) {
+                                        start: String, originalPath: String) {
         // For full document transitions the submitting page is already gone.
         // Do not keep the URL (which may contain one-time parameters) in a task.
-        for delay in [1.25, 2.5, 5, 9, 16, 28] {
+        for delay in [1.25, 2.5, 5, 9, 16, 28, 36, 43] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard let pending = flow.pending(tab: tab, id: id) else { return }
+                guard flow.pending(tab: tab, id: id) != nil else { return }
                 tab.getActivePage { page in
                     guard let page else { return }
                     page.getPropertiesWithCompletionHandler { properties in
                         guard let properties, properties.isActive, let url = properties.url,
                               let destination = Site.origin(url.absoluteString) else { return }
                         DispatchQueue.main.async {
-                            guard flow.pending(tab: tab, id: id) != nil else { return }
-                            if pending.automatic {
+                            guard let pending = flow.pending(tab: tab, id: id) else { return }
+                            if pending.automatic || pending.usageOnly {
                                 // Redirects can lead right back to an error page.
                                 // Ask the landing page for status only, never for field values.
                                 // Safari can retain its page handle and URL on a successful POST.
                                 // The content script checks the document identity and the resulting UI.
-                                guard destination == start, let submittedDocument else { return }
+                                if destination != start {
+                                    checkAccountPage(tab: tab, page: page, url: url, pending: pending)
+                                    return
+                                }
+                                guard let submittedDocument = pending.submittedDocument else { return }
                                 page.dispatchMessageToScript(withName: "checkCompletion", userInfo: [
                                     "submittedDocument": submittedDocument,
-                                    "origin": start, "id": id, "kind": pending.login.password == nil ? "username" : "login"
+                                    "origin": destination, "id": id, "kind": pending.login.password == nil ? "username" : "login"
                                 ])
                             } else if page != original || start != destination || originalPath != url.path {
                                 review(tab: tab, id: id)
@@ -215,21 +448,50 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                     guard let candidate = flow.take(tab: tab, id: offer.id),
                           let site = try? Vault.shared.safariSite(candidate.origin), !site.paused else { return }
                     switch candidate.action(in: site, automaticEnabled: SavePreference.shared.isEnabled) {
-                    case .skip: return
+                    case .skip:
+                        mark(.skipped, tab: tab, origin: candidate.origin)
+                        return
                     case .review:
                         panel.review(site: site, login: candidate.login, tab: tab, id: id)
+                    case .remember:
+                        do {
+                            try Vault.shared.rememberUse(candidate.login, for: candidate.origin)
+                            mark(nil, tab: tab, origin: candidate.origin)
+                        } catch {
+                            mark(.storage, tab: tab, origin: candidate.origin)
+                        }
                     case .save:
                         do {
-                            try Vault.shared.saveFromSafari(candidate.login, for: candidate.origin, replacing: candidate.original)
+                            try Vault.shared.saveFromSafari(candidate.login, for: candidate.origin,
+                                                            replacing: candidate.original, completedSignIn: candidate.signIn)
+                            mark(nil, tab: tab, origin: candidate.origin)
                             window?.getToolbarItem { item in
                                 item?.setBadgeText("✓")
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { item?.setBadgeText(nil) }
                             }
                         } catch {
+                            mark(.storage, tab: tab, origin: candidate.origin)
                             window?.getToolbarItem { $0?.setBadgeText("!") }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Resolve the login destination locally. Never use a frame's URL, query,
+    // or redirect target, even if the parent page has a valid website grant.
+    static func openSignIn(in tab: SFSafariTab, page: SFSafariPage, origin: String) {
+        tab.getActivePage { current in
+            guard current == page else { return }
+            page.getPropertiesWithCompletionHandler { properties in
+                guard let properties, properties.isActive, let url = properties.url,
+                      Site.origin(url.absoluteString) == origin,
+                      let parent = try? Vault.shared.safariSite(origin),
+                      let destination = parent.standaloneSignIn,
+                      let accountOrigin = Site.origin(destination.absoluteString),
+                      let account = try? Vault.shared.safariSite(accountOrigin), !account.paused else { return }
+                tab.navigate(to: destination)
             }
         }
     }
@@ -249,26 +511,6 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
 final class LoginPopover: SFSafariExtensionViewController {
     private var generation = UUID()
     private var pending: (site: SiteLogins, login: Login, tab: SFSafariTab, id: String, expiry: Date)?
-    private var lastChoice: (page: SFSafariPage, origin: String, until: Date)?
-
-    func requestChoice(tab: SFSafariTab, page: SFSafariPage, origin: String) {
-        guard pending == nil else { return }
-        if let lastChoice, lastChoice.page == page, lastChoice.origin == origin, lastChoice.until > Date() { return }
-        lastChoice = (page, origin, Date().addingTimeInterval(60))
-        tab.getContainingWindow { window in
-            window?.getActiveTab { active in
-                guard active == tab else { return }
-                tab.getActivePage { current in
-                    guard current == page else { return }
-                    page.getPropertiesWithCompletionHandler { properties in
-                        guard let properties, properties.isActive, let url = properties.url,
-                              Site.origin(url.absoluteString) == origin else { return }
-                        window?.getToolbarItem { $0?.showPopover() }
-                    }
-                }
-            }
-        }
-    }
 
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 154))
@@ -340,7 +582,11 @@ final class LoginPopover: SFSafariExtensionViewController {
                                     }
                                     site = limited
                                 }
-                                self.display(SiteMenu(site: site, select: { [weak self] username in
+                                let help = SafariExtensionHandler.detectionHelp(in: tab, page: page, url: url)
+                                self.display(SiteMenu(site: site, detectionHelp: help, openSignIn: { [weak self] in
+                                    self?.dismissPopover()
+                                    SafariExtensionHandler.openSignIn(in: tab, page: page, origin: origin)
+                                }, select: { [weak self] username in
                                     SafariExtensionHandler.choose(username, for: site, in: page)
                                     self?.dismissPopover()
                                 }, refresh: { [weak self] in
@@ -427,7 +673,7 @@ private struct AccountList: View {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(site.logins) { login in
-                        let isDefault = multiple && site.preferred == login.username
+                        let isLastUsed = multiple && site.lastUsed == login.username
                         Button { select(login.username) } label: {
                             HStack(spacing: 8) {
                                 Text(verbatim: login.username)
@@ -435,14 +681,18 @@ private struct AccountList: View {
                                     .truncationMode(.middle)
                                     .privacySensitive()
                                 Spacer(minLength: 0)
-                                if isDefault {
-                                    Text("Default").font(.caption).foregroundStyle(.secondary).fixedSize()
+                                if isLastUsed {
+                                    Text("Last Used")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize()
                                 }
                             }
                         }
                         .buttonStyle(AccountButtonStyle())
                         .help(Text("Fill \(login.username)"))
-                        .accessibilityLabel(isDefault ? Text("Fill \(login.username), default account") : Text("Fill \(login.username)"))
+                        .accessibilityLabel(Text("Fill \(login.username)"))
+                        .accessibilityValue(isLastUsed ? Text("Last Used") : Text(""))
                     }
                 }
             }
@@ -454,6 +704,8 @@ private struct AccountList: View {
 
 private struct SiteMenu: View {
     let site: SiteLogins
+    let detectionHelp: String
+    let openSignIn: () -> Void
     let select: (String) -> Void
     let refresh: () -> Void
     @State private var error: String?
@@ -471,11 +723,18 @@ private struct SiteMenu: View {
                 }.buttonStyle(.link)
             } else if site.logins.isEmpty {
                 Text("No login saved for this site.").foregroundStyle(.secondary)
+                    .accessibilityLabel(Text("No login saved for this site. \(detectionHelp)"))
+                    .help(detectionHelp)
             } else {
                 AccountList(site: site, select: select)
             }
+            if let host = site.standaloneSignIn?.host {
+                Button("Sign in at \(host)", action: openSignIn).buttonStyle(.link)
+            }
             if let error { Text(error).foregroundStyle(.red) }
-        }.padding(6)
+        }
+        .accessibilityElement(children: .contain)
+        .padding(6)
     }
 }
 
@@ -504,7 +763,7 @@ private struct ReviewLogin: View {
                         let current = try Vault.shared.safariSite(site.origin)
                         guard !current.paused, login.password != nil || existing == nil else { throw VaultError.changed }
                         try Vault.shared.saveFromSafari(Login(username: name, password: login.password),
-                                              for: site.origin, replacing: existing)
+                                              for: site.origin, replacing: existing, completedSignIn: false)
                         close()
                     } catch { self.error = error.localizedDescription }
                 }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

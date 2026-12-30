@@ -8,13 +8,15 @@
     const advance = /\b(?:next|continue|proceed)\b/;
     const registration = /\b(?:register|registration|sign ?up|create (?:your |an? )?account|join now)\b/;
     const change = /\b(?:change|update|reset|replace|choose|set|create) (?:your |a )?(?:new )?(?:password|passphrase)\b/;
-    const recovery = /\bforgot(?:ten)? (?:your )?(?:password|user ?name)\b/;
+    const recovery = /\bforgot(?:ten)? (?:your )?(?:password|user ?name|e ?mail)\b/;
     const unrelated = /\b(?:search|newsletter|subscribe|subscription|mailing list|promotions|marketing|contact us|checkout|billing|shipping|invite)\b/;
     const challenge = /\b(?:one ?time|otp|totp|2fa|mfa|captcha|pin|pass ?code|authenticator|(?:recovery|verification|security|authentication|access|backup|sms) code|enter (?:your )?code|cvv|cvc)\b/;
     const profile = /\b(?:first name|last name|given name|family name|address line[1-3]?|street address|city|postal code|zip code|card number)\b/;
     const identity = /\b(?:user ?(?:name|id)|email|e mail|identifier|login(?:fmt)?|account (?:name|id)|phone(?: number)?|mobile)\b/;
     const newSecret = /\b(?:new|confirm|confirmation|repeat|retype|verify) (?:your )?(?:password|passphrase)|\bpassword (?:again|confirmation|confirm|repeat|new)\b/;
     const oldSecret = /\b(?:old|current|previous) (?:password|passphrase)\b/;
+    const provider = /\b(?:(?:continue|sign ?in|log ?in) (?:with|using|via) (?!password\b)|sso\b|single sign on\b)/;
+    const reveal = /^(?:show|hide|reveal|toggle) (?:your )?password(?: visibility)?$/;
 
     function words(...parts) {
         return parts.filter(Boolean).join(" ").replace(/([a-z])([A-Z])/g, "$1 $2")
@@ -34,7 +36,7 @@
     function fieldLabel(input) {
         const labelledBy = (input.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
         return words(input.placeholder, input.getAttribute("aria-label"),
-            ...labelledBy.map(id => labelText(input.ownerDocument.getElementById(id))),
+            ...labelledBy.map(id => labelText(input.getRootNode().getElementById(id))),
             ...Array.from(input.labels || [], labelText));
     }
 
@@ -46,8 +48,49 @@
         return input.type === "email" || identity.test(label) || /^user$/i.test(input.name) || /^user$/i.test(input.id);
     }
 
+    // Standard DOM queries stop at component boundaries. Visit only open
+    // trees. Grouping inputs, labels and form owners stays local to each tree.
+    function openTrees(scope) {
+        const trees = [scope];
+        for (const tree of trees) {
+            for (const node of tree.querySelectorAll("*")) {
+                const root = node.shadowRoot;
+                if (root?.host === node) trees.push(root);
+            }
+        }
+        return trees;
+    }
+
+    function shadowHost(node) {
+        const root = node.getRootNode();
+        return root.nodeType === 11 ? root.host : null;
+    }
+
+    function acrossHosts(element, selector) {
+        for (let node = element; node; node = shadowHost(node)) {
+            const found = node.closest(selector);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    // WebKit retargets hit tests to the shadow host. Require a clear path at
+    // every level so an overlay inside or outside the component still wins.
+    function exposed(element, x, y) {
+        let target = element;
+        while (target) {
+            const root = target.getRootNode();
+            const hit = root.elementFromPoint?.(x, y);
+            if (hit !== target && !(target === element && hit && element.contains(hit))) return false;
+            if (root === element.ownerDocument) return true;
+            if (!root.host || root.host.shadowRoot !== root) return false;
+            target = root.host;
+        }
+        return false;
+    }
+
     function visible(element) {
-        if (element.closest("[hidden], [inert], [aria-hidden=true]")) return false;
+        if (acrossHosts(element, "[hidden], [inert], [aria-hidden=true]")) return false;
         if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
         const box = element.getBoundingClientRect();
         const doc = element.ownerDocument;
@@ -58,18 +101,55 @@
         // behind overlays. A floating label can cover part of a real field.
         return [0.5, 0.25, 0.75].some(fraction => {
             const x = box.left + box.width * fraction, y = box.top + box.height / 2;
-            const hit = doc.elementFromPoint(x, y);
-            if (hit !== element && !element.contains(hit)) return false;
-            if (view === view.top) return true;
+            if (!exposed(element, x, y)) return false;
+            // An isolated account frame can hit-test its own inputs only.
+            // Its parent separately tests the corresponding points before
+            // the native extension may release a result.
+            if (view === view.top || (view === window && accountFrame())) return true;
             // A control may be visible inside its document but covered by
             // something in the containing page at the same screen position.
             const frame = view.frameElement;
             if (!frame || frame.contentDocument !== doc) return false;
             const outer = frame.getBoundingClientRect();
-            return frame.ownerDocument.elementFromPoint(
+            return exposed(frame,
                 outer.left + frame.clientLeft + x, outer.top + frame.clientTop + y
-            ) === frame;
+            );
         });
+    }
+
+    function buttonCaption(button) {
+        const label = button.matches("input[type=submit]") ? button.getAttribute("value") : button.textContent;
+        return words(button.getAttribute("aria-label") || label?.trim() || button.getAttribute("title"));
+    }
+
+    // A reveal button can make the password wrapper look like an
+    // independent form. A generic Continue belongs to both fields only
+    // when a single, unowned sign-in pair shares that action.
+    function continuesPair(node, input, buttons) {
+        const actions = Array.from(buttons).filter(el =>
+            /^(?:next|continue|proceed)$/.test(buttonCaption(el)) && visible(el));
+        if (!actions.length) return null;
+        const [action] = actions;
+        if (actions.length !== 1 || action.form ||
+            action.matches("[form],[formaction],[formmethod],[formtarget],:disabled,[aria-disabled=true]") ||
+            action.closest("a, nav, [role=navigation], [href]")) return false;
+        const fields = Array.from(node.querySelectorAll("input")).filter(el =>
+            ["text", "email", "tel", "password"].includes(el.type) && visible(el));
+        const [identifier, password] = fields;
+        if (fields.length !== 2 || !fields.includes(input) || identifier.type === "password" ||
+            password.type !== "password" || !identifiesUser(identifier, hints(identifier))) return false;
+        for (const field of fields) {
+            if (field.form || field.readOnly || field.matches("[form],:disabled,[aria-disabled=true],[aria-readonly=true]") ||
+                field.closest('[role=form], [role=dialog], dialog, section, main, nav, [role=navigation]')) return false;
+            // Don't join independent sections that each have their own controls.
+            for (let parent = field.parentElement; parent && parent !== node; parent = parent.parentElement) {
+                if (Array.from(parent.querySelectorAll('button, [role=button], input[type=submit]'))
+                    .some(el => !reveal.test(buttonCaption(el)))) return false;
+            }
+        }
+        return password.autocomplete.split(/\s+/).includes("current-password") ||
+            (/\bpassword\b/.test(fieldLabel(password)) &&
+             Array.from(node.querySelectorAll("a")).some(link => recovery.test(words(link.textContent)) && visible(link)));
     }
 
     function scope(input) {
@@ -77,10 +157,26 @@
         // Some sign-in pages replace the entire step and never use a form tag.
         const region = input.closest('[role=form], [role=dialog], dialog, section, main');
         if (region) return region;
+        let wrapper = null;
         for (let node = input.parentElement; node; node = node.parentElement) {
-            if (node.querySelector('button, [role=button], input[type=submit]')) return node;
+            const buttons = node.querySelectorAll('button, [role=button], input[type=submit]');
+            if (!buttons.length) continue;
+            // Look past a nested reveal button only for a local, unowned
+            // sign-in action. Stay inside the nearest ordinary wrapper.
+            if (!wrapper) {
+                if (buttons.length !== 1 || buttons[0].form || !reveal.test(buttonCaption(buttons[0])) ||
+                    (input.type !== "password" && !node.querySelector('input[type=password]'))) return node;
+                wrapper = node;
+            } else {
+                if (node.matches("body, html") || node.querySelector("form")) break;
+                if (input.type === "password" && Array.from(buttons).some(el => !el.form && !el.matches("[form], [formaction], [formmethod]") &&
+                    !el.closest("a, nav, [role=navigation], [href]") &&
+                    /^(?:sign ?in|log ?in|log ?on)$/.test(buttonCaption(el)) && visible(el))) return node;
+                const pair = continuesPair(node, input, buttons);
+                if (pair !== null) return pair ? node : wrapper;
+            }
         }
-        return input.parentElement;
+        return wrapper || input.parentElement;
     }
 
     function safeDestination(form, hasPassword) {
@@ -92,7 +188,7 @@
         };
         if (!matches(form.action)) return false;
         // Include external submitters and image inputs omitted by form.elements.
-        for (const button of form.ownerDocument.querySelectorAll("[formaction], [formmethod]")) {
+        for (const button of form.getRootNode().querySelectorAll("[formaction], [formmethod]")) {
             if (button.form !== form || !["submit", "image"].includes(button.type)) continue;
             if (button.hasAttribute("formaction") && !matches(button.formAction)) return false;
             if (hasPassword && button.getAttribute("formmethod")?.toLowerCase() === "get") return false;
@@ -111,7 +207,7 @@
             action.username || action.password || action.port || action.search || action.hash ||
             doc.location.port || doc.location.search || doc.location.hash) return null;
         if (doc.querySelector("base[target]")) return null;
-        for (const el of doc.querySelectorAll("[formaction],[formmethod],[formtarget]")) {
+        for (const el of form.getRootNode().querySelectorAll("[formaction],[formmethod],[formtarget]")) {
             if (el.form === form) return null;
         }
         const submit = Array.from(form.elements).filter(el => el.type === "submit");
@@ -123,14 +219,28 @@
     // Require one local form, one nearby unowned action, and independent
     // sign-in evidence. Never borrow a button from elsewhere on the page.
     function adjacentAction(form) {
-        if (form.tagName !== "FORM") return null;
-        const parent = form.parentElement;
-        if (!parent || parent.matches("html, body") || parent.querySelectorAll("form").length !== 1) return null;
+        // Some identifier screens have no form at all. The account field and
+        // recovery button are inside a section, but Next is in the main footer.
+        const section = form.tagName === "SECTION";
+        if (!section && form.tagName !== "FORM") return null;
+        const parent = section ? form.closest("main") : form.parentElement;
+        if (!parent || parent.matches("html, body") ||
+            parent.querySelectorAll("form").length !== (section ? 0 : 1)) return null;
+        if (section) {
+            const fields = Array.from(parent.querySelectorAll("input")).filter(el =>
+                ["text", "tel", "email", "password"].includes(el.type) && visible(el));
+            if (fields.length !== 1 || !form.contains(fields[0]) || fields[0].form ||
+                !fields[0].matches('[autocomplete~="username"],[autocomplete~="current-password"]')) return null;
+            if (Array.from(parent.querySelectorAll("h1,h2,h3,[role=heading]")).some(el =>
+                visible(el) && [registration, change, recovery, unrelated, challenge].some(re => re.test(words(el.textContent))))) return null;
+        }
         const hasPasswordStep = Boolean(form.querySelector('input[type=password]:not([autocomplete="new-password"])'));
         const hasLoginHeading = Array.from(parent.querySelectorAll("h1,h2,h3,[role=heading]"))
             .some(el => visible(el) && login.test(words(el.textContent)));
         if (!hasPasswordStep && !hasLoginHeading) return null;
-        const buttons = Array.from(parent.querySelectorAll('button[type=button], [role=button]')).filter(btn => {
+        const selector = section ? 'button, [role=button]' : 'button[type=button], [role=button]';
+        const buttons = Array.from(parent.querySelectorAll(selector)).filter(btn => {
+            if (section && (form.contains(btn) || btn.closest("section, [role=dialog], dialog, [role=form]"))) return false;
             if (btn.form || btn.hasAttribute("form") || btn.closest('form, a, nav, [role=navigation], [href]') || btn.hasAttribute("formaction") ||
                 btn.hasAttribute("formmethod") || !visible(btn)) return false;
             const label = words(btn.textContent || btn.getAttribute("aria-label"));
@@ -139,9 +249,10 @@
         return buttons.length === 1 ? buttons[0] : null;
     }
 
-    function context(form) {
+    function context(form, hasLocalPassword, identifier) {
         const selectors = 'legend, h1, h2, h3, [role=heading], button, [role=button], input[type=submit]';
-        const headings = [form.id, form.getAttribute("name"), form.getAttribute("aria-label")];
+        const metadata = words(form.id, form.getAttribute("name"), form.getAttribute("aria-label"));
+        const headings = [];
         const submit = [];
         const secondary = [];
         const elements = new Set(form.querySelectorAll(selectors));
@@ -154,34 +265,54 @@
             if (!visible(element)) continue;
             if (element.form && element.form !== form && form.tagName === "FORM") continue;
             const submitInput = element.tagName === "INPUT" && element.type === "submit";
-            const text = words(element.getAttribute("aria-label"),
-                submitInput ? element.getAttribute("value") : element.textContent);
+            const aria = words(element.getAttribute("aria-label"));
+            const caption = words(submitInput ? element.getAttribute("value") : element.textContent);
+            const text = aria === caption ? caption : words(aria, caption);
             // Alternative methods can be implemented as submitters on the
             // password form. They aren't the primary password action.
             if (/^(?:continue with|use|try|send|sign in with|log in with)\b/.test(text) &&
                 challenge.test(text) && form.querySelector('input[type=password][autocomplete~="current-password"]')) continue;
-            if (element.type === "submit") submit.push(text);
-            else if (element.matches("button, [role=button]")) secondary.push(text);
+            if (element.type === "submit" && !(form.tagName === "SECTION" && !element.form)) submit.push(text);
+            else if (element.matches("button, [role=button]")) secondary.push({ text, link: element.matches("a[href]") });
             else headings.push(text);
         }
         // A sign-in form can also offer recovery, registration or another
         // verification method. Never discard a heading or a submit action.
-        const adjacent = !submit.length && !secondary.some(t => advance.test(t) || login.test(t))
+        const adjacent = !submit.length && !secondary.some(({ text }) => advance.test(text) || login.test(text))
             ? adjacentAction(form) : null;
-        if (adjacent) secondary.push(words(adjacent.textContent || adjacent.getAttribute("aria-label")));
-        const actions = submit.length ? submit : secondary;
+        if (adjacent) secondary.push({ text: words(adjacent.textContent || adjacent.getAttribute("aria-label")) });
+        const actions = submit.length ? submit : secondary.map(action => action.text);
         const advances = actions.some(text => advance.test(text));
         const signingIn = actions.some(text => login.test(text));
-        const captions = secondary.filter(text => {
+        // Provider submitters don't establish a password login. Keep their
+        // captions in the safety checks and never discount registration.
+        const primary = submit.filter(text => !provider.test(text) || registration.test(text));
+        const passwordLogin = primary.length === 1 && login.test(primary[0]) && !registration.test(primary[0]);
+        // A username step can include a Create account menu. Require one
+        // direct action plus independent evidence of an existing account.
+        const direct = /^(?:next|continue|proceed|sign ?in|log ?in)$/;
+        const advancesUser = identifier && (submit.length
+            ? primary.length === 1 && direct.test(primary[0])
+            : secondary.filter(action => !action.link && direct.test(action.text)).length === 1) &&
+            ([metadata, ...headings].some(text => login.test(text) && !provider.test(text)) ||
+                (identifier.autocomplete.split(/\s+/).includes("username") &&
+                 secondary.some(action => recovery.test(action.text))));
+        const captions = secondary.filter(({ text, link }) => {
+            if (link && hasLocalPassword && passwordLogin && /^(?:contact us|subscribe)$/.test(text)) return false;
             if ((advances || signingIn) && recovery.test(text)) return false;
-            if (submit.length && signingIn && registration.test(text)) return false;
+            if (passwordLogin && registration.test(text)) return false;
+            if (advancesUser && /^create (?:an? )?account$/.test(text)) return false;
             if (submit.length && signingIn && challenge.test(text) && /\b(?:use|try|instead)\b/.test(text)) return false;
             return true;
-        });
-        const mixedHeading = headings.slice(3).some(h => login.test(h) && registration.test(h));
-        const explicitLogin = mixedHeading && submit.length === 1 && signingIn &&
-            !registration.test(submit[0]) && !registration.test(words(...headings.slice(0,3)));
-        return { purpose: words(...headings, ...submit, ...captions), advances, adjacent, explicitLogin };
+        }).map(action => action.text);
+        const registrationHeadings = headings.filter(h => registration.test(h));
+        const mixedHeading = registrationHeadings.length === 1 && login.test(registrationHeadings[0]);
+        const explicitLogin = mixedHeading && passwordLogin && !registration.test(metadata);
+        const verifies = submit.length === 1 && /^(?:verify|submit)$/.test(submit[0]);
+        // Keep phrase matching within one caption. "Show password" followed
+        // by "New here?" must not produce a new-password signal.
+        const purpose = [metadata, ...headings, ...submit, ...captions].join("\n");
+        return { purpose, advances, adjacent, explicitLogin, verifies };
     }
 
     function fixedIdentities(form, editable) {
@@ -204,8 +335,9 @@
         if (!safeDestination(form, secrets.length > 0)) {
             if (!includeReviewable || secrets.length !== 1 || !(destination = reviewablePost(form))) return null;
         }
-        const { purpose, advances, adjacent, explicitLogin } = context(form);
-        if (unrelated.test(purpose) || recovery.test(purpose) || form.closest('[role=search], search')) return null;
+        const identifier = !secrets.length && inputs.length === 1 ? inputs[0] : null;
+        const { purpose, advances, adjacent, explicitLogin, verifies } = context(form, secrets.length === 1 && !destination, identifier);
+        if (unrelated.test(purpose) || recovery.test(purpose) || acrossHosts(form, '[role=search], search')) return null;
 
         const users = [];
         const current = [];
@@ -228,8 +360,11 @@
             }
             if (unrelated.test(label) || recovery.test(label) || profile.test(label)) return null;
             if (input.type === "password") {
-                if (tokens.includes("new-password") || newSecret.test(label)) fresh.push(input);
-                else if (tokens.includes("current-password") || oldSecret.test(label)) current.push(input);
+                // Do not invent a "password new" phrase at the boundary
+                // between new_session_password and new_session[password].
+                const signals = [input.id, input.name, input.autocomplete, caption].map(value => words(value));
+                if (tokens.includes("new-password") || signals.some(text => newSecret.test(text))) fresh.push(input);
+                else if (tokens.includes("current-password") || signals.some(text => oldSecret.test(text))) current.push(input);
                 else unspecified.push(input);
             } else if (identifiesUser(input, label)) {
                 users.push(input);
@@ -281,7 +416,16 @@
         if (!current.length && !username && !login.test(purpose)) {
             // A generic Continue button is insufficient on its own. Require
             // either the account from the previous step or a named password.
-            if (!advances || (!accountHint && !/\b(?:password|passwd|pwd|passphrase)\b/.test(hints(password)))) return null;
+            if (advances) {
+                if (!accountHint && !/\b(?:password|passwd|pwd|passphrase)\b/.test(hints(password))) return null;
+            } else {
+                // Verify and Submit also occur on challenges. Require a POST,
+                // an explicit password caption and independent corroboration.
+                if (!verifies || form.tagName !== "FORM" || form.method !== "post" || inputs.length !== 1 ||
+                    password.autocomplete !== "off" || !/^(?:(?:your )?password )*(?:your )?password$/.test(fieldLabel(password)) ||
+                    challenge.test(hints(password)) || /\bcode\b/.test(purpose) || ["decimal", "tel"].includes(password.inputMode) ||
+                    (!accountHint?.value.trim() && !/\b(?:password|passwd|pwd)\b/.test(words(password.id, password.name)))) return null;
+            }
         }
         return result(username ? "login" : "password", password);
     }
@@ -309,8 +453,76 @@
         return matches;
     }
 
-    // The top-level content script remains the only caller of the native
-    // extension. A saved www alias never grants access to a child origin.
+    // Descope renders each field and the action in distinct open shadow
+    // trees. Bind only classified controls of one local sign-in container.
+    // Never use a common document, adjacent frames or a domain as evidence.
+    function componentSignIns(matches) {
+        const groups = new Map();
+        const result = [];
+        for (const match of matches) {
+            const field = match.username || match.password || match.newPassword;
+            const host = shadowHost(field);
+            const group = host?.matches("descope-email-field, descope-password") &&
+                host.closest("descope-container");
+            if (!group || !shadowHost(group)?.matches("descope-wc") ||
+                !group.querySelector("descope-email-field") || !group.querySelector("descope-password")) {
+                result.push(match);
+                continue;
+            }
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group).push(match);
+        }
+        for (const [group, fields] of groups) {
+            const widget = shadowHost(group);
+            const owner = widget.closest("form");
+            if (owner) {
+                try {
+                    if (!safeDestination(owner, true) || (owner.target && owner.target !== "_self")) continue;
+                } catch { continue; }
+            }
+            const email = fields.find(m => m.kind === "username")?.username;
+            const password = fields.find(m => m.kind === "password")?.password || null;
+            if (!email || fields.length !== (password ? 2 : 1) ||
+                !shadowHost(email).matches("descope-email-field") ||
+                !email.matches('[autocomplete~="username" i]') ||
+                (password && (!shadowHost(password).matches("descope-password") ||
+                              !password.matches('[autocomplete~="current-password" i]'))) ||
+                fields.some(m => m.destination || m.accountHint || m.newPassword) ||
+                [email, password].some(el => el && (el.form || el.hasAttribute("form")))) continue;
+            const local = el => el.closest("descope-container") === group;
+            const actions = Array.from(group.querySelectorAll('descope-button[mode=primary]')).filter(btn =>
+                local(btn) && /^(?:continue|next|sign ?in|log ?in)$/.test(buttonCaption(btn)) &&
+                !btn.closest("a, nav, [href], [role=navigation], [form], [formaction], [formmethod], [formtarget]") &&
+                (visible(btn) || Array.from(btn.shadowRoot?.querySelectorAll('[role=button]') || []).some(el => visible(el))));
+            if (actions.length !== 1) continue;
+            // A step may already contain a hidden password field. Do not
+            // include it in the model until it independently passes classify.
+            result.push({ form: group, username: email, password, kind: password ? "login" : "username",
+                componentAction: actions[0] });
+        }
+        return result;
+    }
+
+    // This is only a preliminary filter. Swift checks the public suffix
+    // (including private suffixes) before it asks the parent to verify exposure.
+    function accountFrame() {
+        if (window === top || parent !== top || location.protocol !== "https:" ||
+            window.origin !== location.origin || location.username || location.password) return null;
+        const host = location.ancestorOrigins?.[0];
+        if (!host || !host.startsWith("https://") || host === location.origin ||
+            location.ancestorOrigins.length !== 1) return null;
+        const parentHost = new URL(host).hostname;
+        if (parentHost.split(".").slice(-2).join(".") !==
+            location.hostname.split(".").slice(-2).join(".")) return null;
+        try {
+            for (let i = 0; i < parent.length; i++) {
+                if (parent[i] === window) return { parentOrigin: host, frameIndex: i };
+            }
+        } catch { /* A detached document has no eligible parent. */ }
+        return null;
+    }
+
+    // Same-origin popups still use one observer in the top-level document.
     function popupDocument(frame) {
         try {
             if (!frame.isConnected || !frame.hasAttribute("src") ||
@@ -326,7 +538,7 @@
             // before mapping child coordinates into the main viewport.
             const box = frame.getBoundingClientRect();
             if (Math.abs(box.width - frame.offsetWidth) > 1 || Math.abs(box.height - frame.offsetHeight) > 1) return null;
-            for (let el = frame; el; el = el.parentElement) {
+            for (let el = frame; el; el = el.parentElement || shadowHost(el)) {
                 const style = parent.defaultView.getComputedStyle(el);
                 if (Number(style.opacity) < 0.95 || style.rotate !== "none" || style.scale !== "none") return null;
                 if (style.transform !== "none") {
@@ -338,17 +550,22 @@
         } catch { return null; } // Navigation can detach a frame during inspection.
     }
 
-    function analyze(doc, includeReviewable = false, observePopup = null) {
-        if (!doc.defaultView || doc.defaultView !== doc.defaultView.top || doc.location.protocol !== "https:") return [];
+    function analyze(doc, includeReviewable = false, observePopup = null, treesFor = openTrees) {
+        if (!doc.defaultView || doc.location.protocol !== "https:") return [];
+        if (doc.defaultView !== doc.defaultView.top) {
+            return doc === document && accountFrame() ? embeddedLogin(doc, treesFor) : [];
+        }
         const dialog = 'dialog[open], [role="dialog"], [aria-modal="true"]';
-        const frames = Array.from(doc.querySelectorAll(`:is(${dialog}) iframe`)).filter(visible);
-        const top = matchesIn(doc, includeReviewable);
+        const trees = treesFor(doc);
+        const frames = trees.flatMap(tree => Array.from(tree.querySelectorAll("iframe")))
+            .filter(frame => acrossHosts(frame, dialog) && visible(frame));
+        const top = componentSignIns(trees.flatMap(tree => matchesIn(tree, includeReviewable)));
         // Keep a normal sign-in dialog working when it embeds an unrelated
         // widget. Never use the login underneath a popup as a fallback.
         const local = frames.length ? top.filter(model => {
             const field = model.username || model.password || model.newPassword;
-            const parent = field?.closest(dialog);
-            return parent && frames.every(frame => frame.closest(dialog) === parent);
+            const parent = acrossHosts(field, dialog);
+            return parent && frames.every(frame => acrossHosts(frame, dialog) === parent);
         }) : top;
         if (!frames.length || local.length) {
             observePopup?.(null);
@@ -357,19 +574,32 @@
         const child = frames.length === 1 ? popupDocument(frames[0]) : null;
         observePopup?.(child);
         if (!child) return [];
+        return embeddedLogin(child, treesFor, frames[0]);
+    }
+
+    function embeddedLogin(child, treesFor, frame = null) {
         // A popup must have one unambiguous, same-origin login. Never offer
         // a cross-site form exception, signup or password-only step in a frame.
-        const matches = matchesIn(child, false);
+        const matches = treesFor(child).flatMap(tree => matchesIn(tree, false));
         if (matches.length !== 1) return [];
         const [model] = matches;
         const { form, username, password } = model;
         if (model.kind !== "login" || form.tagName !== "FORM" ||
             !username.autocomplete.split(/\s+/).includes("username") ||
-            !password.autocomplete.split(/\s+/).includes("current-password") ||
             (form.target && form.target !== "_self") || child.querySelector("base[target]") ||
-            Array.from(child.querySelectorAll("[formtarget]")).some(el => el.form === form)) return [];
-        return [{ ...model, frame: frames[0], frameDocument: child, action: form.action }];
+            Array.from(form.getRootNode().querySelectorAll("[formtarget]")).some(el => el.form === form)) return [];
+        if (!password.autocomplete.split(/\s+/).includes("current-password")) {
+            // Some account dialogs mark the username but omit the token on
+            // the password. Require both a password label and a single
+            // explicit login action. Never override a different token.
+            if (password.hasAttribute("autocomplete") || password.type !== "password" ||
+                !/\bpassword\b/.test(fieldLabel(password))) return [];
+            const primary = Array.from(form.querySelectorAll("button,input[type=submit],[role=button]"))
+                .filter(el => visible(el) && /^(?:log ?in|sign ?in|log on)$/.test(buttonCaption(el)));
+            if (primary.length !== 1) return [];
+        }
+        return [{ ...model, frame, frameDocument: child, action: form.action }];
     }
 
-    globalThis.LatchForms = Object.freeze({ analyze });
+    globalThis.LatchForms = Object.freeze({ analyze, openTrees, accountFrame });
 })();

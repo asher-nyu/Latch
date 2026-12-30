@@ -59,7 +59,7 @@ struct Login: Codable, Identifiable, Equatable {
         history = try fields.decodeIfPresent([PasswordHistoryEntry].self, forKey: .history) ?? []
     }
 
-    private func hasSamePassword(as other: Login) -> Bool {
+    func hasSamePassword(as other: Login) -> Bool {
         switch (password, other.password) {
         case (nil, nil): return true
         case let (left?, right?): return left.utf8.elementsEqual(right.utf8)
@@ -94,6 +94,8 @@ struct SiteLogins: Codable, Identifiable, Equatable {
     var logins: [Login] = []
     var paused = false
     var preferred: String?
+    // Separate from an explicitly chosen default. Older sites may have no history.
+    var lastUsed: String?
     // The library order is independent of the default account used by Safari.
     var pinnedAccounts: Set<String>?
     var exactOnlyAccounts: Set<String>?
@@ -103,7 +105,8 @@ struct SiteLogins: Codable, Identifiable, Equatable {
         guard Site.origin(route.page) == origin else { return SiteLogins(origin: origin) }
         let permitted = logins.filter { approvedForms?[$0.username] == route }
         let selected = preferred.flatMap { name in permitted.contains { $0.username == name } ? name : nil }
-        return SiteLogins(origin: origin, logins: permitted, paused: paused, preferred: selected)
+        let recent = lastUsed.flatMap { name in permitted.contains { $0.username == name } ? name : nil }
+        return SiteLogins(origin: origin, logins: permitted, paused: paused, preferred: selected, lastUsed: recent)
     }
     var id: String { origin }
 
@@ -113,7 +116,9 @@ struct SiteLogins: Codable, Identifiable, Equatable {
             return logins.first { $0.username == username }
         }
         if logins.count == 1 { return logins.first }
-        return logins.first { $0.username == preferred }
+        if let preferred, let fixed = logins.first(where: { $0.username == preferred }) { return fixed }
+        guard let lastUsed else { return nil }
+        return logins.first { $0.username == lastUsed }
     }
 }
 
@@ -198,7 +203,8 @@ struct Vault {
         guard !accounts.isEmpty else { return exact }
         let preferred = source.preferred.flatMap { name in accounts.contains { $0.username == name } ? name : nil }
         let authorized = source.approvedForms?.filter { pair in accounts.contains { $0.username == pair.key } }
-        return SiteLogins(origin: origin, logins: accounts, preferred: preferred, approvedForms: authorized)
+        let recent = source.lastUsed.flatMap { name in accounts.contains { $0.username == name } ? name : nil }
+        return SiteLogins(origin: origin, logins: accounts, preferred: preferred, lastUsed: recent, approvedForms: authorized)
     }
 
     func approveForm(_ route: Site.FormRoute, for login: Login) throws {
@@ -240,7 +246,22 @@ struct Vault {
         }
     }
 
-    func saveFromSafari(_ login: Login, for origin: String, replacing old: Login?) throws {
+    /// A completed sign-in with an unchanged login updates only the account selection.
+    func rememberUse(_ login: Login, for origin: String) throws {
+        let exact = try site(origin)
+        guard !exact.paused else { throw VaultError.changed }
+        let storage = exact.logins.isEmpty ? Site.wwwCounterpart(origin) : origin
+        guard let storage else { throw VaultError.missing }
+        try update(storage) { record in
+            guard !record.paused, record.logins.contains(login),
+                  storage == origin || record.exactOnlyAccounts?.contains(login.username) != true else {
+                throw VaultError.changed
+            }
+            record.lastUsed = login.username
+        }
+    }
+
+    func saveFromSafari(_ login: Login, for origin: String, replacing old: Login?, completedSignIn: Bool = true) throws {
         let exact = try site(origin)
         guard !exact.paused else { throw VaultError.changed }
         if let old, exact.logins.isEmpty, let other = Site.wwwCounterpart(origin) {
@@ -251,9 +272,10 @@ struct Vault {
                     throw VaultError.changed
                 }
                 record.logins[index] = login
+                if completedSignIn { record.lastUsed = login.username }
             }
         } else {
-            try save(login, for: origin, replacing: old)
+            try save(login, for: origin, replacing: old, completedSignIn: completedSignIn)
         }
     }
 
@@ -292,6 +314,7 @@ struct Vault {
         guard item.origin == origin else { throw VaultError.unreadable }
         try edit(&item)
         if !item.logins.contains(where: { $0.username == item.preferred }) { item.preferred = nil }
+        if !item.logins.contains(where: { $0.username == item.lastUsed }) { item.lastUsed = nil }
         if let pins = item.pinnedAccounts {
             let remaining = pins.intersection(item.logins.map(\.username))
             item.pinnedAccounts = remaining.isEmpty ? nil : remaining
@@ -331,11 +354,15 @@ struct Vault {
         }
     }
 
-    func save(_ login: Login, for origin: String, replacing old: Login? = nil) throws {
+    func save(_ login: Login, for origin: String, replacing old: Login? = nil, completedSignIn: Bool = false) throws {
         guard !login.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               login.username.utf8.count <= 1024, (login.password?.utf8.count ?? 0) <= 8192,
               login.password != "" else { throw VaultError.invalid }
         try change(origin) { site in
+            if completedSignIn {
+                guard !site.paused else { throw VaultError.changed }
+                site.lastUsed = login.username
+            }
             if let old {
                 guard let index = site.logins.firstIndex(of: old),
                       old.username == login.username else { throw VaultError.changed }

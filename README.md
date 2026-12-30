@@ -6,8 +6,16 @@ Latch fills saved usernames and passwords on sign-in pages in Safari for Mac. Yo
 
 1. Open Latch from Applications. If setup appears, review the options and click **Continue**. Click the Safari compass in the Latch toolbar. Turn on **Latch** in Safari Settings → Extensions.
 2. On a sign-in page you trust, use the Latch toolbar key to allow website access. A site can read filled values before you submit. Private Browsing needs separate permission in Safari’s extension settings.
-3. Choose **Add Login** in Latch or sign in on the site. If a toolbar prompt appears, check the website and username, then choose **Save**, **Update** or **Not Now**.
-4. Return to the site. Latch fills empty, visible fields and leaves submission to you. If several accounts are saved and there’s no unique match or default, Latch asks you to choose one. To set a default, select **Use by Default** in the login’s options menu.
+3. Choose **Add Login** in Latch or sign in on the site. If automatic saving is off, check the site and username in the Latch prompt, then choose **Save**, **Update** or **Not Now**.
+4. Return to the site. Latch fills empty, visible fields and leaves submission to you.
+
+## Switching accounts
+
+If you’ve entered a username, Latch matches that account. On a blank form, it fills your default login or the one you last used on that site. Latch can remember the account when the site advances to verification, even before you finish that step.
+
+Open the Latch key in Safari’s toolbar to switch accounts. When you have several logins for a site, **Last Used** marks the most recent one. If there’s no default or previous sign-in, Latch leaves the fields blank until you choose or type a username.
+
+To always start with one account, select **Login Options → Use by Default** in the Mac app. Choose **Use Last Login** on that account to clear the default.
 
 ## Automatic saving
 
@@ -19,7 +27,11 @@ The toolbar key briefly shows a checkmark when Latch saves the login. An exclama
 
 If a site asks for a username first, choose **Continue** yourself. Latch can match the password step in the same tab on the same HTTPS origin. If the site asks only for a username, choose **Save** when prompted. In **Add Login**, leave the password blank for a username-only entry.
 
+Starting in 1.1.2, Latch recognizes visible sign-in fields inside web components that use open shadow DOM. If the email stays on screen and **Continue** reveals a password field, Latch checks the form again before filling the password. Hidden fields and closed shadow trees remain out of reach.
+
 If a work portal redirects to a different sign-in service, grant access there and save a separate login. Check the site shown in each prompt.
+
+On Shutterstock, the desktop dialog and the full sign-in page use one **accounts.shutterstock.com** login. Latch leaves the website’s chosen view in place. With automatic saving enabled, Latch checks for a signed-in profile on the homepage or **My Account** after you submit.
 
 ## Matching websites in Safari
 
@@ -31,13 +43,13 @@ To restrict a login to its saved address, select it in Latch, open **Login Optio
 
 To stop autofill on a website, change Latch’s website access in Safari Settings. For sites paused in an earlier version, choose **Resume Autofill** in Latch when you want to restore access. Latch skips recognized verification codes. Browser authentication dialogs and custom sign-in controls may need manual entry.
 
-Starting in 1.0.3, Latch can fill a sign-in form embedded directly in a visible popup. The form must identify both the username and current password fields. The frame and the page must share the same HTTPS hostname and port, including any `www` prefix. Latch skips hidden, nested and sandboxed frames and embedded sign-up forms.
+Latch can fill a visible sign-in form embedded directly in a page. The form must identify both the username and current password fields. The frame can use the page’s own address or a separate HTTPS host under the same registrable domain. For example, a dialog on **photos.example.com** can use the same login page you visit directly at **accounts.example.com**. Latch checks both fields are visible and keeps the login with the account host. Hidden, covered, nested and sandboxed frames and embedded sign-up forms are skipped.
 
 If a form sends your login to a different website, Latch leaves it blank by default without prompting on page load. You can type and submit the form yourself. To enable autofill on a supported form, open the Latch key in Safari’s toolbar, review both addresses and choose **Always Allow This Form**. Approval covers one login for that exact page and destination. Revoke it in **Login Options**. Latch skips saving on these forms.
 
 ## Managing logins
 
-The sidebar updates when Safari saves a login, even while Latch is in the background. Two accounts on the same site count as two logins. When you search, the count shows how many logins match out of the total.
+The sidebar updates when Safari saves a login, even while Latch is in the background. It shows the root domain for a single host and the full addresses when several hosts share a domain. Open a login to see its exact address. Two accounts on the same site count as two logins. When you search, the count shows how many logins match out of the total.
 
 Click the pin beside **Edit** or right-click a sidebar entry and choose **Pin Login**. Pinned entries appear first in the library and in search results. Pins are independent of your autofill default.
 
@@ -73,9 +85,13 @@ sh Tests/run.sh
 
 The WebKit checks use in-memory HTML, fictional accounts and a simulated Safari message bridge. The CSV and two-step sign-in checks use synthetic records. The library checks use offscreen views and a disposable pasteboard to test search, password masking and clipboard expiry. Run just these checks with `sh Tests/run-library-tests.sh`. The signed Keychain checks use separate, temporary test applications and a unique test access group. They require a development identity and a matching wildcard provisioning profile.
 
+Run `python3 -B Tests/run-vault-tests.py --returns-only` to check sign-in after logout, a page refresh and a fresh visit. Simulated layouts start with empty records in an isolated Keychain. WebKit sends the form events through a test bridge to Latch’s sign-in and storage code. The return checks use only the saved record. Run `sh Tests/run-shutterstock-frame-tests.sh` to check embedded forms using two temporary HTTPS origins and simulated Safari messages. These checks do not authenticate to any live service.
+
 Run `sh Tests/run-same-path-tests.sh` to exercise real HTTPS form submissions against a local server that simulates rejection and success at the same URL. The test uses a simulated Safari bridge and verifies that only the sign-in fields fill on a fresh visit.
 
 For a live Safari check, use an authorized test account. With **Automatically Save Logins** enabled, click **Log In** and confirm the website shows a signed-in state. Confirm Latch saved the login automatically, sign out, then revisit the sign-in page in a fresh Safari window. Verify both fields fill without clicking either one. Submit the autofilled form and confirm the website accepts it. Sign out and remove the test login from Latch afterward.
+
+For two-step pages, verify the email fills before choosing **Continue** and the password fills only when the site shows it. Record a two-factor challenge separately from a completed sign-in. A field match, a simulated dashboard, or an entry in the library alone cannot confirm a successful return visit.
 
 ## Direct distribution
 

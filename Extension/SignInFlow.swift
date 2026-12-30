@@ -1,11 +1,11 @@
 import Foundation
 
 extension SiteLogins {
-    // The choice of an existing account is independent of saving new logins.
-    func needsAccountChoice(kind: String, username: String) -> Bool {
-        guard !paused, username.isEmpty, logins.count > 1,
-              ["login", "username", "password"].contains(kind) else { return false }
-        return match(username: "") == nil
+    // Open the first-party login in the same tab, without trusting an
+    // iframe URL supplied by the surrounding page.
+    var standaloneSignIn: URL? {
+        guard !paused, origin == "https://www.shutterstock.com" || origin == "https://shutterstock.com" else { return nil }
+        return URL(string: "https://accounts.shutterstock.com/login")
     }
 }
 
@@ -13,7 +13,7 @@ extension SiteLogins {
 /// isn't proof of a successful sign-in.
 struct SignInFlow<Tab: Hashable> {
     enum SaveAction: Equatable {
-        case skip, review, save
+        case skip, review, save, remember
     }
 
     struct Offer {
@@ -23,16 +23,40 @@ struct SignInFlow<Tab: Hashable> {
         let until: Date
         let automatic: Bool
         let original: Login?
+        let signIn: Bool
+        let verifiedAccountSignIn: Bool
+        let submittedDocument: String?
+        let embeddingOrigin: String?
+        var usageOnly: Bool { original == login }
+        var requiresAccountReturn: Bool {
+            (automatic || usageOnly) && (embeddingOrigin != nil ||
+                (verifiedAccountSignIn && origin == "https://accounts.shutterstock.com"))
+        }
+
+        // Only the inverse of a known standalone login route can report a
+        // successful return. The landing site never becomes a vault origin.
+        func allowsAccountReturn(to url: URL) -> Bool {
+            guard requiresAccountReturn, let landing = Site.origin(url.absoluteString) else { return false }
+            if let embeddingOrigin, origin != "https://accounts.shutterstock.com" {
+                return landing == embeddingOrigin && Site.canEmbedLogin(parent: embeddingOrigin, account: origin)
+            }
+            guard verifiedAccountSignIn,
+                  let signInURL = SiteLogins(origin: landing).standaloneSignIn,
+                  Site.origin(signInURL.absoluteString) == origin,
+                  let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
+            else { return false }
+            return ["", "/", "/account", "/account/", "/account/profile", "/account/profile/"].contains(path)
+        }
 
         func action(in site: SiteLogins, automaticEnabled: Bool) -> SaveAction {
             guard !site.paused, site.origin == origin else { return .skip }
-            let existing = site.logins.first { $0.username == login.username }
-            guard existing == original else { return .skip }
+            // Recheck only the submitted account. A default can guide filling
+            // but must never redirect a save to another username.
+            let matches = site.logins.filter { $0.username == login.username }
+            guard matches.count <= 1, matches.first == original else { return .skip }
+            if usageOnly { return .remember }
             guard automatic && automaticEnabled else { return .review }
             guard !login.username.isEmpty else { return .skip }
-            // A second identity is a new decision. Never replace the sole
-            // account just because it is the only one listed for this host.
-            if site.logins.count > 1 || (existing == nil && !site.logins.isEmpty) { return .review }
             return .save
         }
     }
@@ -57,15 +81,17 @@ struct SignInFlow<Tab: Hashable> {
     }
 
     mutating func lookup(tab: Tab, site: SiteLogins, kind: String, hint: String,
-                         now: Date = Date()) -> String? {
+                         usernameEdited: Bool = false, now: Date = Date()) -> String? {
         expire(now: now)
         if site.paused { cancel(tab: tab); return nil }
         if let step = steps[tab], step.origin != site.origin { steps[tab] = nil }
-        if kind == "username" || kind == "login" { steps[tab] = nil }
-        if kind == "password" {
+        if kind == "username" || (kind == "login" && usernameEdited) { steps[tab] = nil }
+        if kind == "password" || kind == "login" {
             if offers[tab]?.origin == site.origin && offers[tab]?.login.password == nil {
                 offers[tab] = nil // An email step is part of this password flow.
             }
+            // A second page may repeat the username in an empty editable field.
+            // Keep the submitted account through retries, unless the user edits it.
             if let step = steps[tab] {
                 guard hint.isEmpty || hint == step.username else { return nil }
                 return step.username
@@ -75,13 +101,26 @@ struct SignInFlow<Tab: Hashable> {
     }
 
     mutating func propose(tab: Tab, site: SiteLogins, id: String, kind: String, username: String,
-                          password: String?, automatic: Bool = false, now: Date = Date()) -> Offer? {
+                          password: String?, usernameEdited: Bool = false, automatic: Bool = false,
+                          verifiedPath: String? = nil, submittedDocument: String? = nil,
+                          embeddingOrigin: String? = nil,
+                          now: Date = Date()) -> Offer? {
         expire(now: now)
         guard !site.paused else { cancel(tab: tab); return nil }
+        if let parent = embeddingOrigin {
+            guard kind == "login", submittedDocument != nil, verifiedPath != nil,
+                  Site.canEmbedLogin(parent: parent, account: site.origin) else { return nil }
+        }
         let isName = kind == "username"
         guard (isName && password == nil) ||
                 (!isName && password?.isEmpty == false && (password?.utf8.count ?? 0) <= 8192) else { return nil }
         var account = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == "login", let step = steps[tab], step.origin == site.origin {
+            // The submitted value must still match, even if the page changed it
+            // after lookup. A trusted edit may precede the debounced lookup.
+            guard !account.isEmpty, usernameEdited || account == step.username else { return nil }
+            steps[tab] = nil
+        }
         if kind == "password", let step = steps[tab], step.origin == site.origin {
             guard account.isEmpty || account == step.username else { return nil }
             account = step.username
@@ -92,13 +131,21 @@ struct SignInFlow<Tab: Hashable> {
             steps[tab] = Step(origin: site.origin, username: account, until: now.addingTimeInterval(120))
         }
         let original = site.logins.first { $0.username == account }
+        let signIn = isName || kind == "login" || kind == "password"
+        var login = Login(username: account, password: password)
         if let saved = original {
-            if isName { return nil }
-            if let old = saved.password, let password, old.utf8.elementsEqual(password.utf8) { return nil }
+            if isName && saved.password != nil { return nil }
+            if saved.hasSamePassword(as: login) {
+                guard signIn, site.logins.count > 1 else { return nil }
+                login = saved // Wait for completion, then update only lastUsed.
+            }
         }
         let proposed = Offer(id: id, origin: site.origin,
-                             login: Login(username: account, password: password),
-                             until: now.addingTimeInterval(45), automatic: automatic, original: original)
+                             login: login, until: now.addingTimeInterval(45), automatic: automatic,
+                             original: original, signIn: signIn,
+                             verifiedAccountSignIn: verifiedPath == "/login" && !account.isEmpty &&
+                                (kind == "login" || kind == "password"),
+                             submittedDocument: submittedDocument, embeddingOrigin: embeddingOrigin)
         offers[tab] = proposed
         return proposed
     }
@@ -106,6 +153,24 @@ struct SignInFlow<Tab: Hashable> {
     func pending(tab: Tab, id: String, now: Date = Date()) -> Offer? {
         guard let offer = offers[tab], offer.id == id, offer.until > now else { return nil }
         return offer
+    }
+
+    func accountReturn(tab: Tab, to url: URL, document: String, now: Date = Date()) -> Offer? {
+        guard let offer = offers[tab], offer.until > now,
+              let original = offer.submittedDocument, original != document,
+              offer.allowsAccountReturn(to: url) else { return nil }
+        return offer
+    }
+
+    // A newly loaded login form ends a previous unconfirmed round trip.
+    // Debounced lookups and edits in the original document must not cancel it.
+    mutating func returnedToLogin(tab: Tab, origin: String, path: String, document: String,
+                                 now: Date = Date()) -> Bool {
+        guard let offer = offers[tab], offer.until > now, offer.requiresAccountReturn,
+              origin == offer.origin, (path == "/login" || offer.embeddingOrigin != nil),
+              let submitted = offer.submittedDocument, submitted != document else { return false }
+        cancel(tab: tab)
+        return true
     }
 
     mutating func take(tab: Tab, id: String, now: Date = Date()) -> Offer? {

@@ -41,7 +41,7 @@ def development_profile():
     raise SystemExit("Build Latch with Xcode first to obtain a wildcard Mac development profile.")
 
 
-def run_tests(root, preferences_only=False):
+def run_tests(root, preferences_only=False, returns_only=False):
     team, profile, identity = development_profile()
     token = str(uuid.uuid4()).upper()
     service = "com.asherbloom.Latch.tests." + token
@@ -49,7 +49,7 @@ def run_tests(root, preferences_only=False):
     subprocess.run([
         "xcrun", "swiftc", "-D", "LATCH_VAULT_TESTS", "-swift-version", "6",
         "Shared/Site.swift", "Shared/Vault.swift", "Shared/SavePreference.swift",
-        "Extension/SignInFlow.swift", "Tests/VaultTests.swift", "-o", executable,
+        "Extension/SignInFlow.swift", "Tests/VaultTests.swift", "Tests/ReturnVisits.swift", "-o", executable,
     ], cwd=PROJECT, check=True)
 
     def host(role, group):
@@ -58,6 +58,9 @@ def run_tests(root, preferences_only=False):
         (contents / "MacOS").mkdir(parents=True)
         (contents / "Resources").mkdir()
         shutil.copy2(PROJECT / "Shared/public_suffix_list.txt", contents / "Resources")
+        if role == "Extension" and not preferences_only:
+            for script in ("Extension/Resources/forms.js", "Extension/Resources/content.js", "Tests/ReturnLayouts.js"):
+                shutil.copy2(PROJECT / script, contents / "Resources")
         binary = contents / "MacOS" / executable.name
         shutil.copy2(executable, binary)
         shutil.copyfile(profile, contents / "embedded.provisionprofile")
@@ -73,6 +76,9 @@ def run_tests(root, preferences_only=False):
             "com.apple.application-identifier": team + "." + bundle_id,
             "com.apple.developer.team-identifier": team,
             "com.apple.security.app-sandbox": True,
+            # WebKit will not launch inside the sandbox without network.client,
+            # even for in-memory pages. Only the temporary WebKit host needs it.
+            **({"com.apple.security.network.client": True} if role == "Extension" and not preferences_only else {}),
             "keychain-access-groups": [access_group],
         }))
         subprocess.run([
@@ -88,13 +94,15 @@ def run_tests(root, preferences_only=False):
     try:
         phases = [(app, "opt-in"), (control, "opt-isolation"), (extension, "opt-read")]
         if not preferences_only:
+            phases.append((extension, "returns"))
+        if not preferences_only and not returns_only:
             phases.append((extension, "automatic"))
         phases += [(app, "opt-out"), (extension, "opt-disabled")]
-        if not preferences_only:
+        if not preferences_only and not returns_only:
             phases += [(app, "write"), (control, "isolated"), (extension, "share"),
                        (app, "check"), (app, "unicode"), (app, "legacy"), (extension, "history")]
         for binary, phase in phases:
-            subprocess.run([binary, token, phase], check=True, timeout=20)
+            subprocess.run([binary, token, phase], check=True, timeout=90 if phase == "returns" else 20)
     finally:
         cleanup = "cleanup-preference" if preferences_only else "cleanup"
         subprocess.run([app, token, cleanup], check=True, timeout=20)
@@ -106,6 +114,9 @@ def run_tests(root, preferences_only=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--preferences-only", action="store_true")
-    with TemporaryDirectory(prefix="latch-vault-") as directory:
-        run_tests(Path(directory), parser.parse_args().preferences_only)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preferences-only", action="store_true")
+    mode.add_argument("--returns-only", action="store_true")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="latch-vault-", dir=Path.home() / "Library" / "Caches") as directory:
+        run_tests(Path(directory), args.preferences_only, args.returns_only)

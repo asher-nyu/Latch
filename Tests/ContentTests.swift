@@ -66,6 +66,36 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         // while leaving WebKit's actual field events and layout in place.
         _ = try await evaluate(Self.safariStub + "\n" + source)
         try await verify(Self.scenarios)
+        try await submit("pending username lookup during sign in", prepare: """
+            mount(login);
+            reply(emptyVault);
+            typeText(user(), profile);
+            await pause(380);
+            typeText(secret(), pass);
+            """, verify: """
+            const [first, second] = messages("request");
+            check("the new request names only the acknowledged lookup on the same document",
+                first.id === second?.acknowledgedID && first.documentID === second.documentID && first.id !== second.id);
+            check("a submission can still reference the answered request while the second is pending",
+                candidateMatches("login", profile, pass) && candidate.requestID === first.id);
+            """)
+        for (name, form, username, other) in [
+            ("native email validation", "", "username", ""),
+            ("email-only field", "novalidate", "email", ""),
+            ("required checkbox", "novalidate", "username", "<input type=checkbox required>"),
+            ("form marks username invalid", "novalidate", "username", "")
+        ] {
+            try await submit(name, prepare: """
+                mount('<form method="post" \(form)><input id="person" type="email" autocomplete="\(username)" ' +
+                    'aria-invalid="\(name == "form marks username invalid" ? "true" : "false")">' +
+                    '<input type="password" id="secret">\(other)<button type="submit">Log in</button></form>');
+                reply(emptyVault);
+                typeText(user(), "fixture-user");
+                typeText(secret(), pass);
+                """, verify: """
+                check("other validation rules still apply", !candidate);
+                """)
+        }
         for control in ["button", "[type=checkbox]"] {
             try await submit("login next to registration with focused " + control, prepare: """
                 mount(storeLogin.replace('>Log in</button>', '><span>Log in</span></button><input type=checkbox>') + storeRegister);
@@ -122,12 +152,57 @@ final class ContentTests: NSObject, WKNavigationDelegate {
             """)
         try await submit("first login", prepare: "enterLogin(); await pause(650);", verify: """
             check("one candidate after clicking Sign In", candidateMatches("login", profile, pass));
+            check("a trusted account edit accompanies the submitted pair", candidate?.usernameEdited === true);
             check("no immediate completion", !messages("finished").length);
             document.body.innerHTML = "<main>Welcome</main>";
             await pause(1250);
             const done = messages("finished");
             check("SPA completion is paired to the submitted login", done.length === 1 &&
                 done[0].id === candidate?.id && done[0].kind === "login");
+            """)
+        try await submit("two-step with a repeated identifier", prepare: """
+            mount(identifierOnly);
+            reply(emptyVault);
+            typeText(user(), profile);
+            """, verify: """
+            check("initial choice submitted", messages("step")[0]?.username === profile);
+            mount(login);
+            check("no invented second-page edit", !current()?.usernameEdited && !current()?.username);
+            reply({account: profile, password: "", exists: false});
+            check("first-time identifier repeated without a secret", user().value === profile && !secret().value);
+            user().select();
+            typeText(user(), "different@example.invalid");
+            await pause(400);
+            check("explicit correction recognized", current()?.usernameEdited === true &&
+                current().username === "different@example.invalid");
+            user().value = profile;
+            deliver("refresh");
+            check("a page rewrite cannot claim a trusted edit", !current()?.usernameEdited);
+            """)
+        try await submit("masked second factor", prepare: "enterLogin();", verify: """
+            check("only the initial password proposed", candidateMatches("login", profile, pass));
+            document.body.innerHTML = '<h1>Two-step verification</h1><form><input type="password" ' +
+                'autocomplete="one-time-code" aria-label="Verification code"><button>Verify</button></form>';
+            await pause(1200);
+            check("password step recognized without filling the code", messages("finished").length === 1 &&
+                messages("finished")[0].id === candidate?.id && !document.querySelector("input").value);
+            typeText(document.querySelector("input"), "614992");
+            await pause(100);
+            check("no verification code in messages", !JSON.stringify(sent).includes("614992") &&
+                messages("candidate").length === 1 && messages("request").length === 1);
+            """)
+        try await submit("alternate submitter", prepare: """
+            mount(login.replace("<button>", "<button>Use a verification code</button><button>"));
+            reply(emptyVault);
+            typeText(user(), profile);
+            typeText(secret(), pass);
+            """, verify: """
+            check("requesting a different method never proposes a password", current()?.kind === 'login' && onlyRequests());
+            """)
+        try await submit("replacement identifier form", prepare: "enterLogin();", verify: """
+            document.body.innerHTML = identifierOnly;
+            await pause(1200);
+            check("replacement sign-in is not a successful login", !!candidate && !messages("finished").length);
             """)
         try await submit("failed sign-in", prepare: "enterLogin();", verify: """
             check("credentials proposed once", candidateMatches("login", profile, pass));
@@ -219,6 +294,37 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         try await submit("existing autofill", prepare: "mount(login); reply();", verify: """
             check("no candidate when using autofill unchanged", onlyRequests());
             """)
+        for (kind, outcome) in [("login", "finished"), ("password", "rejected")] {
+            try await submit("saved account usage " + kind, prepare: """
+                mount(\(kind == "login" ? "login" : "passwordOnly"));
+                reply({multiple: true, exists: true});
+                secret().focus();
+                """, verify: """
+                const events = messages("used"), event = events[0];
+                check("trusted submit identifies only the original lookup", events.length === 1 &&
+                    event.kind === "\(kind)" && event.origin === location.origin &&
+                    !!event.id && event.id !== current().id && event.requestID === current().id &&
+                    Object.keys(event).sort().join(",") === "id,kind,name,origin,requestID");
+                check("no save proposal or premature completion", !candidate && !messages("step").length &&
+                    !messages("finished").length && !messages("rejected").length);
+                document.body.innerHTML = "\(outcome)" === "finished"
+                    ? "<main>Welcome</main>" : "<p role='alert'>Sign in failed</p>";
+                await pause(1200);
+                const completion = sent.filter(m => ["finished", "rejected"].includes(m.name));
+                check("completion matches the same usage event", completion.length === 1 &&
+                    completion[0].name === "\(outcome)" && completion[0].kind === "\(kind)" &&
+                    completion[0].id === event?.id && !messages("candidate").length);
+                """, keyboard: kind == "password")
+        }
+        for field in ["user", "secret"] {
+            try await submit("replaced autofill " + field, prepare: """
+                mount(login);
+                reply({multiple: true});
+                \(field)().value = "changed-by-page";
+                """, verify: """
+                check("a page rewrite cannot count as account usage", onlyRequests());
+                """)
+        }
         try await submit("scripted edits", prepare: """
             mount(login);
             reply(emptyVault);
@@ -259,6 +365,110 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         try await submit("Control-Return", prepare: "enterLogin();", verify: """
             check("trusted keyboard submission proposes one login", candidateMatches("login", profile, pass));
             """, keyboard: true)
+        try await shadowSignIn()
+    }
+
+    // The component retains its email and button when revealing the password.
+    // Let the extension discover each transition without a forced refresh.
+    private func shadowSignIn() async throws {
+        func clickAction() async throws {
+            let position = try await evaluate("""
+                const rect = component.button.getBoundingClientRect();
+                return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+                """) as! [Double]
+            click(at: NSPoint(x: position[0], y: position[1]))
+        }
+        _ = try await evaluate("""
+            globalThis.visitComponent = () => {
+                window.dispatchEvent(new Event("pagehide"));
+                sent.length = 0;
+                trustedClicks = 0;
+                document.body.innerHTML = "<account-login></account-login>";
+                const root = document.body.firstElementChild.attachShadow({mode: "open"});
+                root.innerHTML = '<form method="post"><h1>Sign in</h1>' +
+                    '<input type="email" autocomplete="username" required>' +
+                    '<input type="password" autocomplete="current-password" hidden>' +
+                    '<button type="submit"><span>Continue</span></button></form>';
+                const [email, password] = root.querySelectorAll("input");
+                const button = root.querySelector("button");
+                root.querySelector("form").addEventListener("submit", event => {
+                    event.preventDefault();
+                    if (password.hidden) {
+                        password.hidden = false;
+                        button.firstElementChild.textContent = "Sign in";
+                    } else if (email.value === profile && password.value === pass) {
+                        root.innerHTML = "<main>Dashboard</main>";
+                    } else {
+                        root.innerHTML = '<p role="alert">Sign in failed</p>';
+                    }
+                });
+                globalThis.component = {root, email, password, button};
+            };
+            visitComponent();
+            await pause(250);
+            reply(emptyVault);
+            typeText(component.email, profile);
+            """)
+        try await clickAction()
+        try await verify("""
+            await pause(250);
+            const step = messages("step")[0];
+            const lookup = current();
+            reply(emptyVault);
+            typeText(component.password, pass);
+            await pause(850);
+            return {
+                "Continue sends only the typed email": trustedClicks === 1 && messages("step").length === 1 &&
+                    step?.username === profile && !("password" in step) && !messages("candidate").length,
+                "revealed password requests the same account": lookup?.kind === "login" &&
+                    lookup.wantsPassword && lookup.username === profile && component.email.value === profile,
+                "email step stays pending": !messages("finished").length && !messages("rejected").length
+            };
+            """, prefix: "Shadow sign-in — ")
+        try await clickAction()
+        try await verify("""
+            await pause(1200);
+            const candidate = messages("candidate")[0];
+            const done = messages("finished")[0];
+            const completed = !!candidate && messages("finished").length === 1 &&
+                done.id === candidate.id && done.kind === "login" && !messages("rejected").length;
+            const results = {
+                "Sign in proposes one verified pair": trustedClicks === 2 && messages("candidate").length === 1 &&
+                    candidate.kind === "login" && candidate.username === profile && candidate.password === pass &&
+                    candidate.requestID === current()?.id,
+                "only the password submission completes": component.root.textContent === "Dashboard" && completed
+            };
+            // Simulate the native bridge remembering only a completed pair.
+            globalThis.savedPair = completed ? {account: candidate.username, password: candidate.password} : emptyVault;
+            visitComponent();
+            await pause(250);
+            reply({...savedPair, password: ""});
+            results["fresh visit fills just the visible email"] = current()?.kind === "username" &&
+                !current().wantsPassword && component.email.value === profile && !component.password.value &&
+                component.password.hidden && !trustedClicks && onlyRequests();
+            return results;
+            """, prefix: "Shadow sign-in — ")
+        try await clickAction()
+        try await verify("""
+            await pause(250);
+            reply(savedPair);
+            return {"Continue fills the password without field clicks or submission":
+                trustedClicks === 1 && current()?.kind === "login" && current().username === profile &&
+                current().wantsPassword && component.email.value === profile && component.password.value === pass &&
+                component.button.isConnected && !messages("candidate").length && !messages("finished").length};
+            """, prefix: "Shadow sign-in — ")
+        _ = try await evaluate("""
+            component.password.select();
+            typeText(component.password, "fictional-wrong-password");
+            """)
+        try await clickAction()
+        try await verify("""
+            await pause(1150);
+            const candidate = messages("candidate")[0];
+            return {"error replacing the form rejects the candidate":
+                !!candidate && messages("rejected")[0]?.id === candidate.id &&
+                !messages("finished").length && !!component.root.querySelector("[role=alert]")};
+            """, prefix: "Shadow sign-in — ")
     }
 
     private func verify(_ script: String, prefix: String = "") async throws {
@@ -401,6 +611,42 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     private static let scenarios = #"""
     const results = {};
     const check = (label, ok) => { results[label] = !!ok; };
+    // Public sign-in layouts recreated with local markup and synthetic replies.
+    const nextWithHelp = '<button type="button">Forgot email?</button><button type="button">Next</button>' +
+        '<button type="button">Create account</button>';
+    const providers = '<button type="button">Sign in with Google</button>';
+    for (const [service, actions] of [
+        ["Doxy", "<button>Continue</button>" + providers],
+        ["Elementor", "<button>Continue</button>" + providers +
+            '<button type="button">Sign in with passkey</button><a href="/register" role="button">Create an Account</a>'],
+        ["Google Cloud", nextWithHelp], ["Google Business", nextWithHelp]
+    ]) {
+        mount('<form method="post"><h1>Sign in</h1><p>' + service + '</p>' +
+            '<input type="email" id="person" autocomplete="username" aria-label="Email or phone">' + actions + '</form>');
+        reply({password: ""});
+        check(service + " first step fills only the identifier", current()?.kind === "username" &&
+            !current().wantsPassword && user().value === profile && !submits && onlyRequests());
+        mount(passwordOnly);
+        check(service + " second step requests the corresponding password",
+            current()?.kind === "password" && current().username === profile);
+        reply();
+        check(service + " password fills without submission", secret().value === pass && onlyRequests() && !submits);
+    }
+    for (const [name, markup] of [
+        ["iStock", '<form method="post"><label>Email or Member name<input id="person"></label>' +
+            '<label>Password<input type="password" id="secret"></label><a href="#">Show password</a>' +
+            '<a href="/reset">Forgot your password?</a><button>Sign in</button><a href="/join">Create an account</a></form>'],
+        ["Shutterstock", '<div role="dialog"><form method="post"><h1>Login or Signup</h1>' +
+            '<input id="person" autocomplete="username" aria-label="Email or username">' +
+            '<input type="password" id="secret" autocomplete="current-password"><button type="button">Show password</button>' +
+            '<a href="/reset">Forgot password?</a><button>Log in</button><button type="button">Log in with SSO</button>' +
+            providers + '<a role="button" href="/register">Create an account</a></form></div>']
+    ]) {
+        mount(markup);
+        reply();
+        check(name + " visible login receives both fields", current()?.kind === "login" &&
+            user().value === profile && secret().value === pass && !submits && onlyRequests());
+    }
     mount(figma);
     reply();
     check("Figma combined heading fills the explicit login", current()?.kind === "login" &&
@@ -662,11 +908,24 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         await pause(560);
         check("landing page cannot confirm " + name, !messages("finished").length);
     }
+    mount('<div role="alert">Sign in failed</div>');
+    deliver("checkCompletion", {id:"short-error", kind:"login", submittedDocument:crypto.randomUUID()});
+    document.body.innerHTML = "<main></main>";
+    await pause(580);
+    check("a transient error still discards the proposal", messages("rejected").length === 1 &&
+        !messages("finished").length);
+    mount('<form><input type=password autocomplete="one-time-code"></form>');
+    deliver("checkCompletion", {id:"second-factor", kind:"login", submittedDocument:crypto.randomUUID()});
+    await pause(580);
+    check("masked code on a new page is separate from password entry", messages("finished").length === 1 &&
+        !current() && !document.querySelector("input").value);
     mount("<main>Welcome</main>");
     deliver("checkCompletion", {id: "delayed", kind: "login", submittedDocument:crypto.randomUUID()});
     document.body.innerHTML = login;
     await pause(580);
     check("late login form prevents completion", !messages("finished").length && messages("rejected").length===1);
+    check("a fresh login form is distinct from an authentication error",
+        messages("rejected")[0]?.returnedForm === true);
     mount("<main>Welcome</main>");
     deliver("checkCompletion", {id: "other", kind: "login", origin: "https://other.invalid", submittedDocument:crypto.randomUUID()});
     deliver("checkCompletion", {id: "hidden", kind: "login", submittedDocument:crypto.randomUUID()});
@@ -695,7 +954,8 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     deliver("checkCompletion", {id:"rejected", kind:"login", submittedDocument:crypto.randomUUID()});
     await pause(600);
     check("failed login discards the matching proposal", !messages("finished").length &&
-        messages("rejected").length === 1 && messages("rejected")[0].id === "rejected");
+        messages("rejected").length === 1 && messages("rejected")[0].id === "rejected" &&
+        !messages("rejected")[0].returnedForm);
 
     for (const method of ["events", "click", "requestSubmit"]) {
         enterLogin();
@@ -708,6 +968,11 @@ final class ContentTests: NSObject, WKNavigationDelegate {
         else form.requestSubmit(button);
         check("scripted " + method + " does not submit credentials", !trustedClicks && onlyRequests());
     }
+    mount(login);
+    reply({multiple: true});
+    secret().dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+    document.querySelector("button").click();
+    check("scripted submissions cannot select a last-used account", !trustedClicks && onlyRequests());
     return results;
     """#
 }
@@ -716,7 +981,7 @@ MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.prohibited)
     let checks = ContentTests()
     checks.run()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 55) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 85) {
         print("WebKit integration tests timed out.")
         exit(1)
     }

@@ -44,7 +44,7 @@ struct LoginDetail: View {
                                     set: setWWWAccess))
                             }
                             if row.site.logins.count > 1 {
-                                Button(row.site.preferred == row.login?.username ? "Ask Each Time" : "Use by Default", action: changeDefault)
+                                Button(row.site.preferred == row.login?.username ? "Use Last Login" : "Use by Default", action: changeDefault)
                             }
                             if let login = row.login, let route = row.site.approvedForms?[login.username],
                                let destination = Site.origin(route.destination), let revokeForm {

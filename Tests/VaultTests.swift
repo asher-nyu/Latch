@@ -62,6 +62,10 @@ enum VaultTests {
             try check(preference.savedChoice() == nil, "separate access group cannot see opt-in")
         case "opt-read":
             try check(preference.savedChoice() == true, "Safari extension sees persistent opt-in")
+        case "returns":
+            MainActor.assumeIsolated {
+                ReturnVisits.run(vault: vault, preference: preference)
+            }
         case "automatic":
             try testAutomaticSaving(vault, preference: preference)
         case "opt-out":
@@ -195,7 +199,7 @@ enum VaultTests {
             try check(result == errSecSuccess || result == errSecItemNotFound, "remove test preference")
             try check(preference.savedChoice() == nil, "temporary preference removed")
             if phase == "cleanup-preference" { break }
-            for origin in [first, second, legacy, bare, www] {
+            for origin in [first, second, legacy, bare, www] + ReturnVisits.origins {
                 try vault.change(origin) { site in
                     site.paused = false
                     site.logins.removeAll()
@@ -215,15 +219,15 @@ enum VaultTests {
 
     private static func testAutomaticSaving(_ vault: Vault, preference: SavePreference) throws {
         var flow = SignInFlow<Int>()
-        func submit(_ origin: String, _ kind: String, _ account: String, _ password: String?) throws {
+        func submit(_ origin: String, _ kind: String, _ account: String, _ password: String?, tab: Int = 1) throws {
             let id = UUID().uuidString
             let site = try vault.safariSite(origin)
-            _ = flow.propose(tab: 1, site: site, id: id, kind: kind, username: account,
+            _ = flow.propose(tab: tab, site: site, id: id, kind: kind, username: account,
                              password: password, automatic: preference.isEnabled)
-            guard let offer = flow.take(tab: 1, id: id),
+            guard let offer = flow.take(tab: tab, id: id),
                   try offer.action(in: vault.safariSite(origin), automaticEnabled: preference.isEnabled) == .save
             else { throw Failure.check("expected automatic save for \(kind)") }
-            try vault.saveFromSafari(offer.login, for: offer.origin, replacing: offer.original)
+            try vault.saveFromSafari(offer.login, for: offer.origin, replacing: offer.original, completedSignIn: offer.signIn)
         }
 
         try submit(first, "login", original.username, original.password)
@@ -242,6 +246,23 @@ enum VaultTests {
         } catch VaultError.changed {}
         try check(savedLogin(vault, first) == changed, "stale replacement preserves history")
 
+        try vault.change(first) { $0.preferred = changed.username }
+        let alternate = Login(username: "alternate", password: "test-value-3")
+        try submit(first, "login", alternate.username, alternate.password)
+        let added = try savedLogin(vault, first, username: alternate.username)
+        let pair = try vault.safariSite(first)
+        try check(pair.logins == [changed, added] && added.password == alternate.password &&
+                  added.history.isEmpty && pair.preferred == changed.username,
+                  "automatic additional login preserves the first account and default")
+        try submit(first, "login", alternate.username, "test-value-4")
+        let revised = try savedLogin(vault, first, username: alternate.username)
+        let afterUpdate = try vault.safariSite(first)
+        try check(afterUpdate.logins == [changed, revised] && revised.password == "test-value-4" &&
+                  revised.history.map(\.password) == ["test-value-3"] && afterUpdate.match(username: nil) == changed,
+                  "automatic update changes only the matching account and its history")
+        try vault.change(first) { $0.preferred = nil }
+        try check(vault.safariSite(first).match(username: nil) == revised, "clearing default restores last login")
+
         try submit(second, "username", original.username, nil)
         try check(savedLogin(vault, second) == Login(username: original.username, password: nil),
                   "automatic username only")
@@ -252,6 +273,46 @@ enum VaultTests {
         let upgraded = try savedLogin(vault, second)
         try check(vault.site(second).logins == [upgraded] && upgraded.password == original.password &&
                   upgraded.passwordChangedAt != nil && upgraded.history.isEmpty, "username upgrade in place")
+
+        // Two tabs on one identity provider, both using email then password.
+        // A second account must not turn either step into a save confirmation.
+        let oneAccount = try vault.safariSite(second)
+        _ = flow.propose(tab: 3, site: oneAccount, id: "known", kind: "username",
+                         username: original.username, password: nil, automatic: preference.isEnabled)
+        try submit(second, "username", alternate.username, nil, tab: 4)
+        let twoAccounts = try vault.safariSite(second)
+        try check(flow.lookup(tab: 4, site: twoAccounts, kind: "password", hint: "") == alternate.username &&
+                  flow.lookup(tab: 3, site: twoAccounts, kind: "password", hint: "") == original.username,
+                  "password steps retain separate identities across tabs")
+        try submit(second, "password", "", alternate.password, tab: 4)
+        let savedPair = try vault.safariSite(second)
+        try check(savedPair.logins.count == 2 && savedPair.match(username: original.username) == upgraded &&
+                  savedPair.match(username: alternate.username)?.password == alternate.password,
+                  "two-step auto-save leaves the other account intact")
+        try check(savedPair.match(username: "")?.username == alternate.username, "latest successful account fills")
+        func repeatLogin(_ id: String) throws -> SignInFlow<Int>.Offer {
+            guard let offer = flow.propose(tab: 3, site: savedPair, id: id, kind: "password",
+                                           username: "", password: original.password, automatic: true),
+                  offer.usageOnly, offer.login == upgraded else { throw Failure.check("usage only") }
+            return offer
+        }
+        _ = try repeatLogin("rejected")
+        _ = flow.take(tab: 3, id: "rejected")
+        try check(vault.site(second) == savedPair, "failed attempt does not change the selected account")
+        _ = try repeatLogin("accepted")
+        guard let confirmed = flow.take(tab: 3, id: "accepted"),
+              try confirmed.action(in: vault.safariSite(second), automaticEnabled: true) == .remember
+        else { throw Failure.check("unchanged account completed sign-in") }
+        try vault.rememberUse(confirmed.login, for: second)
+        let reopened = try Vault(service: vault.service).safariSite(second)
+        try check(reopened.match(username: "") == upgraded && reopened.logins == savedPair.logins,
+                  "a return visit follows the new account without changing either password or history")
+        try vault.change(second) { $0.logins.removeAll { $0.username == upgraded.username } }
+        try check(vault.site(second).lastUsed == nil, "deleted account leaves no usage record")
+        do {
+            try vault.rememberUse(upgraded, for: second)
+            throw Failure.check("removed login remembered")
+        } catch VaultError.changed {}
         for origin in [first, second] { try vault.change(origin) { $0.logins.removeAll() } }
     }
 
@@ -368,12 +429,21 @@ enum VaultTests {
 
         try vault.save(other, for: bare)
         try check(vault.safariSite(www).match(username: nil) == nil, "ambiguous login on www")
+        let otherSaved = try savedLogin(vault, bare, username: other.username)
+        try vault.rememberUse(otherSaved, for: www)
+        try check(vault.site(bare).lastUsed == other.username &&
+                  vault.safariSite(www).match(username: nil) == otherSaved && vault.site(www).logins.isEmpty,
+                  "www remembers the used account on the original record")
         try vault.change(bare) { $0.preferred = other.username }
         try check(vault.safariSite(www).match(username: nil)?.username == other.username, "www honors the default")
         try vault.setWWWAccess(false, for: bare, username: other.username)
         let shared = try vault.safariSite(www)
-        try check(shared.origin == www && shared.logins == [identifier] && shared.preferred == nil,
-                  "www hides the opted-out account and its preferred username")
+        try check(shared.origin == www && shared.logins == [identifier] && shared.preferred == nil &&
+                  shared.lastUsed == nil, "www hides restricted accounts and their preferences")
+        do {
+            try vault.rememberUse(otherSaved, for: www)
+            throw Failure.check("remembered a restricted account")
+        } catch VaultError.changed {}
         let restricted = try vault.site(bare)
         try check(restricted.exactOnlyAccounts == [other.username] && restricted.match(username: nil)?.username == other.username,
                   "opt-out persists without changing the source default")
@@ -440,6 +510,9 @@ enum VaultTests {
         let different = Site.FormRoute(page: bare + "/login", destination: "https://processor.example.org/other")!
         try check(vault.safariSite(bare).limited(to: route).logins.isEmpty, "no external form by default")
         let current = try savedLogin(vault, www, username: name)
+        try vault.rememberUse(current, for: bare)
+        try check(vault.safariSite(bare).limited(to: route).lastUsed == nil,
+                  "a last-used login never grants permission for another form")
         try vault.approveForm(route, for: current)
         try check(vault.safariSite(bare).limited(to: route).logins == [current], "approved page and form only")
         try check(vault.safariSite(www).limited(to: route).logins.isEmpty, "www approval does not alter the approved page")

@@ -36,7 +36,9 @@ enum AppleImportTests {
         for address in invalid {
             precondition(Site.origin(address) == nil, "Ambiguous synthetic origin accepted: \(address)")
             precondition(Site.wwwCounterpart(address) == nil)
+            precondition(Site.rootDomain(address) == nil)
         }
+        checkRegistrableDomains()
         // Keep the origins distinct for storage even when Safari can use the counterpart.
         for host in ["example.com", "example.co.uk", "xn--bcher-kva.de", "example.xn--p1ai", "city.kawasaki.jp"] {
             let bare = "https://" + host
@@ -101,6 +103,50 @@ enum AppleImportTests {
             } catch is AppleImport.ImportError {}
         }
         print("Origin and CSV import checks passed.")
+    }
+
+    private static func checkRegistrableDomains() {
+        for (root, account) in [
+            ("shutterstock.com", "accounts.shutterstock.com"),
+            ("example.co.uk", "uk.login.example.co.uk"),
+            ("one.github.io", "auth.one.github.io"),
+            ("one.pages.dev", "accounts.one.pages.dev"),
+            ("city.kawasaki.jp", "auth.city.kawasaki.jp"),
+            ("one.tenant.kawasaki.jp", "auth.one.tenant.kawasaki.jp"),
+            ("xn--bcher-kva.de", "login.xn--bcher-kva.de")
+        ] {
+            let login = "https://" + account
+            precondition(Site.rootDomain(login) == root)
+            for parent in ["https://" + root, "https://www." + root] {
+                precondition(Site.rootDomain(parent) == root)
+                precondition(Site.canEmbedLogin(parent: parent, account: login))
+                precondition(!Site.canEmbedLogin(parent: parent, account: parent))
+            }
+        }
+        for invalid in [
+            "http://example.com", "https://EXAMPLE.com", "https://example.com/",
+            "https://example.com?q", "https://example.com#step", "https://example.com:443",
+            "https://example.com:8443", "https://invalid_host.example.com",
+            "https://127.0.0.1", "https://[::1]", "https://localhost", "https://example.test",
+            "https://com", "https://co.uk", "https://pages.dev", "https://github.io",
+            "https://tenant.kawasaki.jp"
+        ] {
+            precondition(Site.rootDomain(invalid) == nil, "Unexpected domain for \(invalid)")
+            precondition(!Site.canEmbedLogin(parent: invalid, account: "https://login.example.com"))
+            precondition(!Site.canEmbedLogin(parent: "https://login.example.com", account: invalid))
+        }
+        for (parent, account) in [
+            ("www.shutterstock.com", "accounts.shutterstock.com.example.com"),
+            ("notshutterstock.com", "accounts.shutterstock.com"),
+            ("one.co.uk", "accounts.two.co.uk"),
+            ("one.github.io", "accounts.two.github.io"),
+            ("one.pages.dev", "accounts.two.pages.dev"),
+            ("one.tenant.kawasaki.jp", "two.tenant.kawasaki.jp"),
+            ("example.test", "login.example.test"),
+            ("example.com:8443", "login.example.com:8443")
+        ] {
+            precondition(!Site.canEmbedLogin(parent: "https://" + parent, account: "https://" + account))
+        }
     }
 }
 #endif

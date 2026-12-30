@@ -53,8 +53,8 @@
       </details>
       <details>
         <summary>Can Latch fill a sign-in popup?</summary>
-        <p>Yes. Starting in 1.0.3, Latch can fill a form embedded directly in a visible popup when the site identifies both the username and current password fields.</p>
-        <p>The popup and page must share the same HTTPS hostname and port, including any www prefix. If the popup stays blank, try the website’s full sign-in page.</p>
+        <p>Yes. When the popup embeds the same sign-in page you visit directly, both views can use one saved login. Latch checks that the username and current password fields are visible and the popup belongs to the same site.</p>
+        <p>Allow Safari access to both the main website and its sign-in page. If a popup stays blank, try the website’s full sign-in page.</p>
       </details>
       <details>
         <summary>What if a form sends my login to another website?</summary>
@@ -82,8 +82,9 @@
       </details>
       <details>
         <summary>How do I switch accounts?</summary>
-        <p>Latch keeps different usernames separate, even with automatic saving on. If there’s no unique match or default for a site with several accounts, Latch asks you to choose one.</p>
-        <p>To switch, clear any text you typed, open the Latch key in Safari’s toolbar and click a username. Latch fills the fields and leaves you in control of signing in. To choose which account fills automatically, open the login’s options menu in the Mac app and select <strong>Use by Default</strong>. The account list will show <strong>Default</strong> beside that username. Choose <strong>Ask Each Time</strong> to clear the default.</p>
+        <p>Clear any text you typed, open the Latch key in Safari’s toolbar and select a username. If you have several accounts for the site, <strong>Last Used</strong> marks your most recent login.</p>
+        <p>Latch matches the username you enter. On a blank form, it fills your default login or the one you last used on that site. If several accounts are saved and neither is available, the fields stay blank. Latch can remember the account as soon as the site advances to verification.</p>
+        <p>To always start with one account, select it in the Mac app and choose <strong>Login Options → Use by Default</strong>. Choose <strong>Use Last Login</strong> on that account to clear the default.</p>
       </details>
       <details>
         <summary>What if my password changes?</summary>

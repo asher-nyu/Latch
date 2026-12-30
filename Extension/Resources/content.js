@@ -1,7 +1,9 @@
 (() => {
     "use strict";
 
-    if (window !== window.top || location.protocol !== "https:" || !globalThis.LatchForms) return;
+    if (location.protocol !== "https:" || !globalThis.LatchForms) return;
+    const embedded = window !== window.top;
+    if (embedded && !LatchForms.accountFrame()) return;
     const origin = location.origin;
     // A full login POST can replace the document without changing its URL.
     // This nonce lives only in Safari's isolated script world for this document.
@@ -19,7 +21,8 @@
     let verified = false;
     let notice = null;
 
-    const ready = () => document.visibilityState === "visible" && location.origin === origin;
+    const ready = () => document.visibilityState === "visible" && location.origin === origin &&
+        (!embedded || !!LatchForms.accountFrame());
     const post = (name, details) => safari.extension.dispatchMessage(name, { origin, ...details });
     const field = model => model.newPassword || model.password || model.username;
     const nameOf = model => (model.username || model.accountHint)?.value.trim() || "";
@@ -31,24 +34,36 @@
     const previousName = model => model.kind === "password" && continuation?.until > Date.now()
         ? continuation.name : "";
     const identity = model => nameOf(model) || previousName(model);
+    // A scripted change to the repeated username cannot override a sign-in
+    // started by the user on the preceding page.
+    const editInfo = model => model.kind === "login" && model.username &&
+        edited.has(model.username) && lastTyped.get(model.username) === model.username.value
+        ? { usernameEdited: true } : {};
     const accountMatches = (model, name) => !identity(model) || identity(model) === name;
+    const watched = new WeakMap();
+    const treesFor = doc => watched.get(doc)?.trees() ?? LatchForms.openTrees(doc);
+    // Safari retargets composed events at the component host. Only an open
+    // component exposes the original control in the path of a trusted event.
+    const sourceControl = event => event.composedPath()[0] || event.target;
 
     function belongsTo(button, model) {
+        if (model.componentAction) return button === model.componentAction;
         if (button.form) return button.form === model.form;
         return button === model.adjacent || model.form.contains(button);
     }
 
     function loginForm(submitter = null) {
         if (!ready()) return null;
-        const forms = LatchForms.analyze(document, true, observePopup);
+        const forms = LatchForms.analyze(document, true, observePopup, treesFor);
         if (forms.length <= 1) return forms[0] || null;
         // A button can move focus before click, especially when a login and
         // a signup share a page. Retain only the already active, rechecked form.
-        const control = submitter || document.activeElement;
+        let focus = document.activeElement;
+        while (focus?.shadowRoot?.activeElement) focus = focus.shadowRoot.activeElement;
+        const control = submitter || focus;
         if (active && control?.matches("button, [role=button], input[type=submit], input[type=image], input[type=checkbox]")) {
             return forms.find(m => same(m, active) && belongsTo(control, m)) || null;
         }
-        const focus = document.activeElement;
         if (focus !== document.body) {
             return forms.find(m => [m.username, m.password, m.newPassword].includes(focus)) || null;
         }
@@ -71,16 +86,89 @@
     function request(model, manual = false) {
         const id = crypto.randomUUID();
         const username = identity(model);
-        latestRequest = { id, model, username, manual };
+        const frame = embedded ? LatchForms.accountFrame() : null;
+        if (embedded && (!frame || model.kind !== "login" || model.destination)) return;
+        const points = frame ? centers(model) : null;
+        latestRequest = { id, model, username, manual, frame, points };
         post("request", {
-            id, documentID, kind: model.kind, username, manual,
+            id, documentID, kind: model.kind, username, manual, ...editInfo(model),
+            ...(frame ? { ...frame, points, accountPath: location.pathname } : {}),
+            ...(verified && !manual && !model.destination && pending?.requestID &&
+                same(model, active) ? { acknowledgedID: pending.requestID } : {}),
             ...(model.destination ? { destination: model.destination, source: model.source } : {}),
             wantsPassword: Boolean(model.password && !model.password.value && !model.newPassword &&
                 (manual || !edited.has(model.password)))
         });
     }
 
+    function centers(model) {
+        return [model.username, model.password].flatMap(input => {
+            const box = input.getBoundingClientRect();
+            return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];
+        });
+    }
+
+    // This runs in the top document's isolated script. Safari's extension
+    // channel carries field geometry only for this check. No DOM messages,
+    // form values or cross-origin contentDocument access are involved.
+    function checkDialog(info) {
+        if (embedded || !Number.isInteger(info.frameIndex) || info.frameIndex < 0 ||
+            info.frameIndex >= window.length || !Array.isArray(info.points) ||
+            info.points.length !== 4 || !info.points.every(Number.isFinite)) return;
+        const target = window[info.frameIndex];
+        const frame = Array.from(document.querySelectorAll("iframe[src]"))
+            .find(el => el.contentWindow === target);
+        if (!frame || frame.matches("[sandbox],[srcdoc],[credentialless]") ||
+            frame.closest('[hidden],[inert],[aria-hidden="true"]') ||
+            !frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return;
+        let url;
+        try { url = new URL(frame.src); } catch { return; }
+        // The initial frame URL can be a local redirect. The account origin
+        // comes from the loaded, isolated child and is verified by Swift.
+        if ((url.origin !== info.accountOrigin && url.origin !== origin) || url.protocol !== "https:" ||
+            url.username || url.password) return;
+        const box = frame.getBoundingClientRect();
+        if (box.width < 120 || box.height < 80 ||
+            Math.abs(box.width - frame.offsetWidth) > 1 || Math.abs(box.height - frame.offsetHeight) > 1) return;
+        for (let node = frame; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (+style.opacity < .95 || style.rotate !== "none" || style.scale !== "none") return;
+            if (style.transform !== "none") {
+                const m = new DOMMatrixReadOnly(style.transform);
+                if (!m.is2D || m.a !== 1 || m.b || m.c || m.d !== 1) return;
+            }
+        }
+        for (const i of [0, 2]) {
+            const x = info.points[i], y = info.points[i + 1];
+            if (x <= 0 || y <= 0 || x >= frame.clientWidth || y >= frame.clientHeight ||
+                document.elementFromPoint(box.left + frame.clientLeft + x, box.top + frame.clientTop + y) !== frame) return;
+        }
+        if (hasSignOut()) return;
+        post("dialogReady", { id: info.id });
+    }
+
+    function hasSignOut() {
+        return Array.from(document.querySelectorAll("a[href],button,[role=button]")).some(el =>
+            /^(?:log|sign)\s*out$/i.test((el.getAttribute("aria-label") || el.textContent).trim()) &&
+            !el.closest('[hidden],[inert],[aria-hidden=true]') &&
+            el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+            el.getBoundingClientRect().width > 0);
+    }
+
+    // A dismissed dialog is not proof of success. For an ordinary site
+    // require a new sign-out action and the absence of the login frame.
+    function dialogCompleted(account) {
+        if (embedded || !hasSignOut()) return false;
+        return !Array.from(document.querySelectorAll("iframe[src]")).some(frame => {
+            try {
+                return [account, origin].includes(new URL(frame.src).origin) &&
+                    frame.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+            } catch { return false; }
+        });
+    }
+
     function scan(force = false) {
+        notifyAccountReady();
         const model = loginForm();
         if (!model) {
             if (active) forget();
@@ -153,6 +241,12 @@
         if (!lookup || info.id !== lookup.id || !ready()) return;
         const model = loginForm();
         if (!same(model, lookup.model)) return;
+        if (embedded) {
+            const frame = LatchForms.accountFrame();
+            if (!frame || frame.frameIndex !== lookup.frame.frameIndex ||
+                frame.parentOrigin !== lookup.frame.parentOrigin ||
+                centers(model).some((value, i) => Math.abs(value - lookup.points[i]) > 1)) return;
+        }
         latestRequest = null;
         if (info.error) { inform(info.error); return; }
         if (info.paused) { verified = false; pending = { paused: true }; return; }
@@ -162,7 +256,8 @@
             return;
         }
         verified = info.allowSave === true;
-        pending = { account: info.account || "", lookup: lookup.username, requestID: lookup.id };
+        pending = { account: info.account || "", lookup: lookup.username, requestID: lookup.id,
+            multipleSaved: info.multiple === true && info.exists === true };
         if (info.manual && !info.account) { inform("Choose a login for this site in Latch."); return; }
         if (!info.account || model.kind === "signup" || model.kind === "change") return;
         if (lookup.manual && !nameOf(model)) continuation = null;
@@ -188,15 +283,16 @@
     }
 
     function typed(event) {
-        if (!event.isTrusted || !ready() || event.target?.localName !== "input") return;
+        const input = sourceControl(event);
+        if (!event.isTrusted || !ready() || input?.localName !== "input") return;
         const model = loginForm();
-        if (!model || ![model.username, field(model)].includes(event.target)) return;
-        inserted.delete(event.target);
-        edited.add(event.target);
-        if (event.target === field(model) && model.kind !== "username") lastTyped.set(event.target, event.target.value);
+        if (!model || ![model.username, field(model)].includes(input)) return;
+        inserted.delete(input);
+        edited.add(input);
+        lastTyped.set(input, input.value);
         if (!same(model, active)) scan();
         clearTimeout(matchTimer);
-        if (event.target !== model.username) return;
+        if (input !== model.username) return;
         if (model.kind === "username") {
             continuation = nameOf(model) ? { name: nameOf(model), until: Date.now() + 120000 } : null;
             return;
@@ -211,14 +307,84 @@
         }
     }
 
-    function submissionState(doc) {
-        const shown = selector => Array.from(doc.querySelectorAll(selector))
-            .some(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-        if (shown('[aria-invalid=true]') || Array.from(doc.querySelectorAll('[role=alert]')).some(alert =>
-            alert.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    // A visually clipped accessibility announcement can repeat the new
+    // page's title using role=alert. Never exempt a form error or other text.
+    function announcesProfile(el) {
+        if (el.id !== "__next-route-announcer__" || el.closest("form,[role=form]")) return false;
+        const box = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return box.width <= 1 && box.height <= 1 && style.overflow === "hidden" &&
+            (style.clip !== "auto" || style.clipPath !== "none") &&
+            /^(?:my account|profile)(?:\s*[|–-]\s*shutterstock)?$/i.test(el.textContent.trim());
+    }
+
+    function submissionState(doc, accountReturn = false) {
+        const trees = treesFor(doc);
+        const shown = (selector, test = () => true) => trees.some(tree =>
+            Array.from(tree.querySelectorAll(selector)).some(el =>
+                el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && test(el)));
+        if (shown('[aria-invalid=true]') || shown('[role=alert]', alert =>
+            !(accountReturn && announcesProfile(alert)) &&
             (alert.textContent.trim() || alert.querySelector('img,svg,[aria-label]')))) return "failed";
-        if (shown('[aria-busy=true], [role=progressbar], input[type=password]')) return "pending";
+        // A masked one-time code is a separate step. Don't read its value
+        // or let a still-visible password field count as a completed step.
+        if (shown('[aria-busy=true], [role=progressbar], input[type=password]:not([autocomplete~="one-time-code" i])')) return "pending";
         return "clear";
+    }
+
+    const stockParent = !embedded && ["https://www.shutterstock.com", "https://shutterstock.com"].includes(origin);
+    const accountRoute = () => stockParent && (location.pathname === "/" ||
+        /^\/account(?:\/profile)?\/?$/.test(location.pathname));
+    let notifiedRoute;
+
+    // A redirect may paint the signed-in header after the rest of the page.
+    // Reuse the existing mutation scan. This signal carries no page content
+    // and only asks Safari to check for a pending offer.
+    function notifyAccountReady() {
+        if (!accountRoute() || notifiedRoute === location.pathname || !ready()) return;
+        if (location.pathname === "/" && (!document.querySelector('[data-automation="user_Avatar"]') ||
+            !accountPageReady())) return;
+        notifiedRoute = location.pathname;
+        post("accountReady", { id: documentID });
+    }
+
+    // A public page without a login form is not proof of authentication.
+    // Check only the account UI on the return from the standalone sign-in.
+    function accountPageReady() {
+        if (!accountRoute()) return false;
+        const shown = (selector, test = () => true) => Array.from(document.querySelectorAll(selector))
+            .some(el => !el.closest('[hidden],[inert],[aria-hidden="true"]') &&
+                el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && test(el));
+        if (shown('[data-automation="loginButton"]') || shown("iframe[src]", frame => {
+            const box = frame.getBoundingClientRect();
+            if (!box.width || !box.height) return false;
+            try { return new URL(frame.src).origin === "https://accounts.shutterstock.com"; }
+            catch { return false; }
+        }) ||
+            shown('input[autocomplete~="one-time-code" i]')) return false;
+        const profileLink = link => link.origin === origin && /^\/account\/profile\/?$/.test(link.pathname);
+        if (location.pathname === "/") {
+            // With its menu closed, the authenticated homepage shows a
+            // profile button containing an avatar, without a profile link.
+            const profile = 'header[data-automation="top-nav"] button[type="button"]' +
+                '[data-automation="SiteHeader_ProfileButton"]:not(:disabled,[aria-disabled=true])';
+            return shown(profile + ' [data-automation="user_Avatar"]', avatar => {
+                const button = avatar.closest('button');
+                const rect = button.getBoundingClientRect();
+                return button.matches(profile) && rect.width > 0 && rect.height > 0 &&
+                    button.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+            });
+        }
+        const accountLabel = el => [el.getAttribute("aria-label"), el.innerText]
+            .some(label => /^my\s+account$/i.test(label?.trim() || ""));
+        const headings = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
+        if (!shown(headings, accountLabel)) return false;
+        return shown('button,[role="button"]', accountLabel) ||
+            shown('a[href]', link =>
+                profileLink(link) ||
+                (link.origin === "https://accounts.shutterstock.com" && /^\/profile\/?$/.test(link.pathname))) ||
+            (location.pathname.startsWith("/account/profile") &&
+                shown(headings, el => /^profile\b/i.test(el.textContent.trim())));
     }
 
     // A redirect can render another sign-in form or an error. The extension
@@ -227,21 +393,32 @@
         // Only a new document may answer a navigation probe. In-place sign-ins
         // must instead pass completionCheck for the actual submitted field.
         if (!info.id || !info.submittedDocument || info.submittedDocument === documentID) return;
+        const accountReturn = info.accountReturn === true;
+        if (accountReturn && (embedded || info.kind !== "login" || (!stockParent && !info.dialogOrigin))) return;
+        const reply = { id: info.id, kind: info.kind };
+        if (accountReturn) reply.accountReturn = true;
         const status = () => {
-            if (!ready() || document.readyState !== "complete") return "pending";
-            const state = submissionState(document);
+            if (!ready() || document.readyState === "loading" ||
+                (!accountReturn && document.readyState !== "complete")) return "pending";
+            const state = submissionState(document, accountReturn);
             if (state === "failed") return state;
-            const forms = LatchForms.analyze(document, true);
-            if (forms.some(m => m.kind === "login")) return "failed";
+            const forms = LatchForms.analyze(document, true, null, treesFor);
+            // A new blank form can also follow logout. Stop the attempt
+            // without reporting that the site rejected a password.
+            if (forms.some(m => m.kind === "login")) return "returned";
+            if (accountReturn && !(info.dialogOrigin ? dialogCompleted(info.dialogOrigin) : accountPageReady()))
+                return "pending";
             return forms.length ? "pending" : state;
         };
-        const before = status();
-        if (before === "pending") return;
+        function confirmedClear() {
+            const result = status();
+            if (result === "failed") post("rejected", reply);
+            if (result === "returned") post("rejected", { ...reply, returnedForm: true });
+            return result === "clear";
+        }
+        if (!confirmedClear()) return;
         setTimeout(() => {
-            const after = status();
-            if (after === "failed") post("rejected", { id: info.id, kind: info.kind });
-            else if (before === "clear" && after === "clear")
-                post("finished", { id: info.id, kind: info.kind });
+            if (confirmedClear()) post("finished", reply);
         }, 500);
     }
 
@@ -261,7 +438,9 @@
                 }
                 const stillHere = attempted.field.isConnected && doc.defaultView &&
                     attempted.field.checkVisibility({opacityProperty:true, visibilityProperty:true});
-                absent = state !== "clear" || stillHere ? 0 : absent + 1;
+                const replacement = !stillHere && state === "clear" && LatchForms.analyze(current, true, null, treesFor)
+                    .some(model => model.kind === "login" || model.kind === "username" || model.kind === "password");
+                absent = state !== "clear" || stillHere || replacement ? 0 : absent + 1;
                 if (absent >= 2) {
                     post("finished", { id, kind: attempted.kind });
                     attempted = null;
@@ -270,11 +449,32 @@
         }
     }
 
+    // Some apps deliberately disable HTML validation to accept a username
+    // in an email keyboard field. Only that specific type mismatch is OK.
+    // A trusted submit and confirmation from the site are still required.
+    function validForSubmission(model) {
+        if (field(model).matches(":invalid, [aria-invalid=true]") ||
+            model.username?.matches("[aria-invalid=true]")) return false;
+        if (!model.form.matches(":invalid")) return true;
+        const user = model.username;
+        return model.kind === "login" && model.form.noValidate && user?.type === "email" &&
+            user.autocomplete.toLowerCase().split(/\s+/).includes("username") &&
+            user.validity.typeMismatch && !user.validity.customError && !user.validity.patternMismatch &&
+            !user.validity.tooShort && !user.validity.tooLong && !user.multiple &&
+            Array.from(model.form.elements).every(el => el === user || !el.willValidate || el.validity.valid);
+    }
+
     function submitIntent(event) {
         if (!event.isTrusted || !ready() || !verified || pending?.paused) return;
-        const target = event.target;
-        const button = event.type === "click"
-            ? target.closest("button, [role=button], input[type=submit], input[type=image]") : null;
+        const target = sourceControl(event);
+        // The native control and the slotted caption can be in different
+        // trees. A click must pass through the exact, revalidated action.
+        const actionHost = active?.componentAction;
+        let button = null;
+        if (event.type === "click") {
+            button = actionHost && event.composedPath().includes(actionHost) ? actionHost :
+                target.closest?.("button, [role=button], input[type=submit], input[type=image]");
+        }
         const model = loginForm(button);
         if (!model || !same(model, active) || model.destination) return;
         if (event.type === "click") {
@@ -285,11 +485,12 @@
         }
         const action = button ? [button.textContent, button.getAttribute("aria-label"),
             button.tagName === "INPUT" ? button.value : ""].filter(Boolean).join(" ") : "";
-        if (/\b(back|cancel|forgot|show|hide|resend|reveal|help|recover|toggle|one.time|passkey|sso)\b/i.test(action) ||
+        if (/\b(back|cancel|forgot|show|hide|resend|reveal|help|recover|toggle|one.time|passkey|sso|verification code|sms code|email code|use a code)\b/i.test(action) ||
             /\b(?:continue|sign ?in|log ?in)\s+(?:with|using|via)\b/i.test(action)) return;
+        if (model.kind !== "signup" && /\b(?:create (?:an? )?account|sign ?up|register)\b/i.test(action)) return;
         if (button && !["image","submit"].includes(button.type) &&
             !/\b(sign ?in|log ?in|next|continue|verify|submit|sign ?up|register|save|update|change|sso|single sign.on)\b/i.test(action)) return;
-        if (model.form.matches(":invalid") || field(model).matches(":invalid, [aria-invalid=true]")) return;
+        if (!validForSubmission(model)) return;
         if (attempted?.field === field(model) && Date.now() - attempted.at < 600) return;
         const id = crypto.randomUUID();
         const kind = model.kind;
@@ -302,10 +503,18 @@
             completionCheck(id);
         } else {
             const secret = model.newPassword || model.password;
-            // No candidate from a programmatic fill or an unedited stored password.
-            if (!secret?.value || !edited.has(secret) || inserted.has(secret) ||
-                lastTyped.get(secret) !== secret.value) return;
-            post("candidate", { id, kind, username, password: secret.value, requestID: pending.requestID });
+            if (!secret?.value) return;
+            const stored = inserted.get(secret);
+            if (stored) {
+                // Reference the original fill, without sending its credentials back.
+                if (!pending.multipleSaved || (kind !== "login" && kind !== "password") ||
+                    edited.has(secret) || stored.value !== secret.value ||
+                    stored.account !== username || pending.account !== username) return;
+                post("used", { id, kind, requestID: pending.requestID });
+            } else {
+                if (!edited.has(secret) || lastTyped.get(secret) !== secret.value) return;
+                post("candidate", { id, kind, username, password: secret.value, ...editInfo(model), requestID: pending.requestID });
+            }
             completionCheck(id);
         }
         attempted = { field: field(model), id, kind, at: Date.now() };
@@ -314,6 +523,7 @@
     safari.self.addEventListener("message", event => {
         const info = event.message;
         if (!info || info.origin !== origin || !ready()) return;
+        if (event.name === "checkDialog") { checkDialog(info); return; }
         if (event.name === "result") receiveLogin(info);
         if (event.name === "checkCompletion") checkLandingPage(info);
         if (event.name === "refresh") scan(true);
@@ -333,14 +543,15 @@
 
     function onInput(event) {
         if (event.isTrusted) { typed(event); return; }
-        if (event.target?.localName !== "input") return;
+        const input = sourceControl(event);
+        if (input?.localName !== "input") return;
         // A framework can echo the same trusted edit back to the field.
         // A replaced value, even without a second event, is never offered.
-        if (!lastTyped.has(event.target) || lastTyped.get(event.target) !== event.target.value) {
-            lastTyped.delete(event.target);
-            edited.delete(event.target);
+        if (!lastTyped.has(input) || lastTyped.get(input) !== input.value) {
+            lastTyped.delete(input);
+            edited.delete(input);
         }
-        if (active?.username === event.target) {
+        if (active?.username === input) {
             const previous = inserted.get(active.password);
             if (previous && nameOf(active) !== previous.account) undo(active.password);
         }
@@ -349,22 +560,76 @@
     function watch(doc) {
         const controller = new AbortController();
         const events = { capture: true, signal: controller.signal };
-        const observer = new MutationObserver(schedule);
-        observer.observe(doc, {
-            subtree: true, childList: true, attributes: true,
+        const options = {
+            subtree: true, childList: true, attributes: true, characterData: true,
             attributeFilter: ["type","autocomplete","hidden","disabled","readonly","action","formaction",
                 "formmethod","method","formtarget","target","aria-hidden","aria-disabled","aria-readonly","inert","class","style",
-                "id","name","placeholder","aria-label","aria-labelledby","inputmode","form",
-                "open","role","aria-modal","src","srcdoc","sandbox","credentialless"]
+                "id","name","value","placeholder","aria-label","aria-labelledby","inputmode","form",
+                "open","role","aria-modal","src","srcdoc","sandbox","credentialless",
+                ...(stockParent ? ["data-automation"] : [])]
+        };
+        // Observing a document does not cover component internals. Keep a
+        // per-document index and inspect only added branches on routine edits.
+        const roots = new Set();
+        const layoutEvents = ["toggle", "animationend", "transitionend", "scroll"];
+        const observer = new MutationObserver(changes => {
+            update(changes);
+            if (changes.some(change => change.type !== "characterData" ||
+                change.target.parentElement?.closest("button,[role=button],label,h1,h2,h3,[role=heading]"))) schedule();
         });
+        function add(root) {
+            if (!roots.has(root)) {
+                roots.add(root);
+                observer.observe(root, options);
+                // Some layout events never leave the component, including
+                // the end of a transition that reveals a password control.
+                for (const name of layoutEvents) root.addEventListener(name, schedule, events);
+            }
+        }
+        function update(changes) {
+            let removed = false;
+            for (const change of changes) {
+                if (change.type !== "childList") continue;
+                if (change.removedNodes.length) removed = true;
+                for (const node of change.addedNodes) {
+                    if (node.nodeType !== 1 || !node.isConnected || node.ownerDocument !== doc) continue;
+                    if (node.shadowRoot?.host === node) LatchForms.openTrees(node.shadowRoot).forEach(add);
+                    LatchForms.openTrees(node).slice(1).forEach(add);
+                }
+            }
+            if (removed && roots.size > 1) {
+                for (const root of roots) {
+                    if (root !== doc && (!root.host.isConnected || root.host.ownerDocument !== doc ||
+                        !roots.has(root.host.getRootNode()))) return discover();
+                }
+            }
+        }
+        function discover() {
+            observer.disconnect();
+            for (const root of roots) {
+                for (const name of layoutEvents) root.removeEventListener(name, schedule, true);
+            }
+            roots.clear();
+            LatchForms.openTrees(doc).forEach(add);
+        }
+        discover();
+        watched.set(doc, { discover, trees() {
+            // A synchronous rescan may precede MutationObserver delivery.
+            const changes = observer.takeRecords();
+            if (changes.length) { update(changes); schedule(); }
+            return Array.from(roots);
+        } });
         doc.addEventListener("input", onInput, events);
         // A programmatic requestSubmit() can yield a trusted submit event.
         // Require the initiating user click or key press instead.
         for (const name of ["click","keydown"]) doc.addEventListener(name, submitIntent, events);
-        for (const name of ["toggle","focus","animationend","transitionend","scroll"]) {
-            doc.addEventListener(name, schedule, events);
-        }
-        return () => { controller.abort(); observer.disconnect(); };
+        doc.addEventListener("focus", event => {
+            // A component can attach long after the document finished loading.
+            const root = sourceControl(event)?.getRootNode?.();
+            if (root && !roots.has(root)) discover();
+            schedule();
+        }, events);
+        return () => { watched.delete(doc); controller.abort(); observer.disconnect(); };
     }
 
     // DOM changes and trusted input events don't bubble out of an iframe.
@@ -385,7 +650,12 @@
     window.addEventListener("pageshow", schedule);
     window.addEventListener("pagehide", () => { forget(); observePopup(null); attempted = null; });
     for (const name of ["resize","load","focus"]) window.addEventListener(name, schedule, true);
-    for (const delay of [300, 1000, 2300]) setTimeout(schedule, delay);
+    // Attaching a root to an already-mounted host does not emit childList.
+    for (const delay of [300, 1000, 2300]) setTimeout(() => {
+        watched.get(document)?.discover();
+        if (popup) watched.get(popup)?.discover();
+        schedule();
+    }, delay);
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
     else start();
 })();
