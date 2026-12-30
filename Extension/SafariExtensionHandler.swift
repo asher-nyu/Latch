@@ -3,7 +3,8 @@ import SwiftUI
 
 final class SafariExtensionHandler: SFSafariExtensionHandler {
     private static let panel = LoginPopover()
-    private static var selected: (page: SFSafariPage, origin: String, username: String, until: Date)?
+    private static var selections: [SFSafariPage: (id: String, origin: String, username: String, until: Date)] = [:]
+    private static var latestLookups: [SFSafariPage: String] = [:]
     private static var flow = SignInFlow<SFSafariTab>()
     // A redirect can invalidate Safari's page properties before it delivers
     // the submission event. Only a previously verified same-page request may
@@ -56,7 +57,6 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         let parentPath: String
         let account: String
         let path: String
-        let document: String
         let until: Date
         let request: [String: Any]
     }
@@ -120,9 +120,8 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                         dialogs[id] = nil
                         guard let parentSite = try? Vault.shared.site(parent), !parentSite.paused,
                               let site = try? Vault.shared.safariSite(item.account), !site.paused else { return }
-                        authorize(page: page, tab: tab, id: id, origin: item.account, path: item.path,
-                                  document: item.document, kind: "login", info: item.request, parent: parent)
-                        provide(site, kind: "login", page: page, tab: tab, id: id, info: item.request)
+                        provide(site, kind: "login", page: page, tab: tab, id: id, info: item.request,
+                                path: item.path, parent: parent)
                         return
                     }
                     guard name == "request", info["kind"] as? String == "login",
@@ -137,7 +136,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                     dialogs = dialogs.filter { $0.value.until > Date() && $0.value.tab != tab }
                     mark(.frame, tab: tab, origin: parent)
                     dialogs[id] = DialogLookup(page: page, tab: tab, parent: parent, parentPath: url.path,
-                                               account: origin, path: path, document: document,
+                                               account: origin, path: path,
                                                until: Date().addingTimeInterval(2), request: info)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { dialogs[id] = nil }
                     page.dispatchMessageToScript(withName: "checkDialog", userInfo: [
@@ -263,6 +262,16 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         }
         // Safari controls whether Latch is available in a private window. Access
         // still requires an active page with an exactly matching HTTPS origin.
+        // Safari's asynchronous property reads can finish in reverse order.
+        // Don't let an earlier auto-fill evict a later verified picker lookup.
+        if name == "request" {
+            DispatchQueue.main.async {
+                Self.latestLookups[page] = id
+                DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                    if Self.latestLookups[page] == id { Self.latestLookups[page] = nil }
+                }
+            }
+        }
         page.getContainingTab { tab in
             page.getPropertiesWithCompletionHandler { properties in
                 guard let properties, properties.isActive, let url = properties.url,
@@ -295,8 +304,10 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                             Self.review(tab: tab, id: id)
                             return
                         }
-                        var site = try Vault.shared.safariSite(origin)
                         if name == "request" {
+                            guard Self.latestLookups[page] == id else { return }
+                            Self.latestLookups[page] = nil
+                            var site = try Vault.shared.safariSite(origin)
                             Self.reviewable[tab] = nil
                             if info["destination"] != nil || info["source"] != nil {
                                 guard kind == "login", let destination = info["destination"] as? String,
@@ -316,12 +327,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                                 }
                                 site = limited
                             }
-                            if !site.paused && info["destination"] == nil,
-                               let documentID = info["documentID"] as? String, UUID(uuidString: documentID) != nil {
-                                Self.authorize(page: page, tab: tab, id: id, origin: origin, path: url.path,
-                                               document: documentID, kind: kind, info: info)
-                            }
-                            Self.provide(site, kind: kind, page: page, tab: tab, id: id, info: info)
+                            Self.provide(site, kind: kind, page: page, tab: tab, id: id, info: info, path: url.path)
                         }
                     } catch {
                         if name == "request" {
@@ -336,7 +342,8 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
     }
 
     private static func provide(_ site: SiteLogins, kind: String, page: SFSafariPage,
-                                tab: SFSafariTab, id: String, info: [String: Any]) {
+                                tab: SFSafariTab, id: String, info: [String: Any],
+                                path: String, parent: String? = nil) {
         let manual = info["manual"] as? Bool == true
         var result: [String: Any] = [
             "origin": site.origin, "id": id, "paused": site.paused, "multiple": site.logins.count > 1,
@@ -348,20 +355,29 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
             result["allowSave"] = false
         }
         let hint = info["username"] as? String ?? ""
-        // Never carry an identifier from an earlier step onto an external form.
         let external = info["destination"] != nil
-        var username = flow.lookup(tab: tab, site: site, kind: kind, hint: hint,
-                                   usernameEdited: external || info["usernameEdited"] as? Bool == true)
+        // Validate the exact click before touching the tab's verified request
+        // or its two-step login. An older lookup may finish after a newer click.
+        var chosen: String?
         if manual {
-            guard let choice = selected, choice.page == page, choice.origin == site.origin,
-                  choice.until > Date() else {
+            guard let choice = selections[page], choice.id == info["choiceID"] as? String,
+                  choice.origin == site.origin, choice.until > Date(),
+                  kind != "signup", kind != "change", site.match(username: choice.username) != nil else {
                 page.dispatchMessageToScript(withName: "result", userInfo: result)
                 return
             }
+            selections[page] = nil
             flow.cancel(tab: tab)
-            username = choice.username
-            selected = nil
+            chosen = choice.username
         }
+        if !site.paused && !external,
+           let documentID = info["documentID"] as? String, UUID(uuidString: documentID) != nil {
+            authorize(page: page, tab: tab, id: id, origin: site.origin, path: path,
+                      document: documentID, kind: kind, info: info, parent: parent)
+        }
+        // Never carry an identifier from an earlier step onto an external form.
+        let username = chosen ?? flow.lookup(tab: tab, site: site, kind: kind, hint: hint,
+                                            usernameEdited: external || info["usernameEdited"] as? Bool == true)
         if kind != "signup", let username {
             if let login = site.match(username: username) {
                 result["account"] = login.username
@@ -373,8 +389,8 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
                         verified[id]?.filled = (login.username, login.passwordChangedAt)
                     }
                 }
-            } else if !username.isEmpty, !external,
-                      kind == "password" || (kind == "login" && hint.isEmpty && !manual) {
+            } else if !username.isEmpty, !external, !manual,
+                      kind == "password" || (kind == "login" && hint.isEmpty) {
                 // A first-time two-step login hasn't been saved yet.
                 result["account"] = username
             }
@@ -497,8 +513,12 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
     }
 
     static func choose(_ username: String, for site: SiteLogins, in page: SFSafariPage) {
-        selected = (page, site.origin, username, Date().addingTimeInterval(5))
-        page.dispatchMessageToScript(withName: "choose", userInfo: ["origin": site.origin])
+        let id = UUID().uuidString
+        selections[page] = (id, site.origin, username, Date().addingTimeInterval(5))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if selections[page]?.id == id { selections[page] = nil }
+        }
+        page.dispatchMessageToScript(withName: "choose", userInfo: ["origin": site.origin, "choiceID": id])
     }
 
     override func popoverViewController() -> SFSafariExtensionViewController { Self.panel }
@@ -673,7 +693,7 @@ private struct AccountList: View {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(site.logins) { login in
-                        let isLastUsed = multiple && site.lastUsed == login.username
+                        let isLastUsed = site.showsLastUsed(for: login)
                         Button { select(login.username) } label: {
                             HStack(spacing: 8) {
                                 Text(verbatim: login.username)

@@ -694,12 +694,126 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     user().select();
     typeText(user(), profile);
     check("an account edit does not erase a personally typed password", secret().value === "typed-secret");
+    const choose = () => {
+        const choiceID = crypto.randomUUID();
+        deliver("choose", {choiceID});
+        return current()?.manual && current().choiceID === choiceID;
+    };
     mount(login);
     reply();
-    deliver("choose");
-    check("chooser can replace a default login", !user().value && !secret().value && current()?.manual && current()?.wantsPassword);
-    reply({account:secondUser,password:"another-fake"});
+    check("chooser requests a replacement pair without clearing the current login",
+        choose() && current().wantsPassword && user().value === profile && secret().value === pass);
+    reply({manual: true, account: secondUser, password: "another-fake"});
     check("explicit choice fills the matching pair", user().value === secondUser && secret().value === "another-fake");
+
+    // A sign-in page can re-render an autofilled identifier, retaining its value
+    // but replacing the DOM node before the user opens the Safari account menu.
+    const googleIdentifier = '<form method="post"><h1>Sign in</h1>' +
+        '<input type="email" id="person" autocomplete="username" aria-label="Email or phone">' +
+        nextWithHelp + '</form>';
+    for (const [name, form] of [["Google identifier", googleIdentifier], ["combined login", login]]) {
+        const combined = form === login;
+        mount(form);
+        reply({multiple: true, password: combined ? pass : ""});
+        check(name + " starts with the last used login", user().value === profile &&
+            (!combined || secret().value === pass));
+        const replacement = user().cloneNode();
+        replacement.value = user().value;
+        user().replaceWith(replacement);
+        deliver("refresh");
+        reply({multiple: true, password: combined ? pass : ""});
+        for (const [action, account, password] of [
+            ["switch", secondUser, "another-fake"],
+            ["switch back", profile, pass],
+            ["switch again", secondUser, "another-fake"]
+        ]) {
+            const previous = current().id;
+            check(name + " " + action + " requests the selected account", choose() &&
+                current().id !== previous && current().wantsPassword === combined);
+            reply({manual: true, multiple: true, account, password: combined ? password : ""});
+            check(name + " " + action + " replaces the visible login", user().value === account &&
+                (!combined || secret().value === password));
+        }
+        check(name + " choosing an account never submits or saves", onlyRequests() && !submits);
+        if (!combined) {
+            mount(passwordOnly);
+            check("the password step follows the chosen identifier", current()?.username === secondUser &&
+                current().wantsPassword);
+            reply({account: secondUser, password: "another-fake", multiple: true});
+            check("the chosen identifier gets its own password", secret().value === "another-fake");
+        }
+    }
+
+    // Controlled inputs may synchronously restore their previous value if an
+    // extension clears the identifier before writing its replacement.
+    mount(googleIdentifier);
+    reply({multiple: true, password: ""});
+    const observedNames = [];
+    for (const event of ["input", "change"]) {
+        user().addEventListener(event, e => {
+            observedNames.push(e.target.value);
+            if (!e.target.value) e.target.value = profile;
+        });
+    }
+    check("identifier stays intact pending the picker reply", choose() &&
+        user().value === profile && !current().wantsPassword && !observedNames.length);
+    reply({manual: true, multiple: true, account: secondUser, password: ""});
+    check("controlled identifier switches without a blank event", user().value === secondUser &&
+        observedNames.length > 0 && observedNames.every(name => name === secondUser));
+
+    // Safari reproduction: re-enter the current email before choosing the other
+    // row. Automatic lookups respect the edit, an explicit selection replaces it.
+    mount(googleIdentifier);
+    reply({multiple: true, password: ""});
+    user().select();
+    typeText(user(), profile);
+    deliver("refresh");
+    reply({multiple: true, account: secondUser, password: ""});
+    check("an automatic lookup cannot overwrite the re-entered identifier", user().value === profile);
+    check("a re-entered identifier can be switched explicitly", choose());
+    reply({manual: true, multiple: true, account: secondUser, password: ""});
+    check("the other account replaces the re-entered identifier", user().value === secondUser);
+
+    mount(login);
+    reply({multiple: true});
+    choose();
+    reply({manual: true, multiple: true, account: secondUser, password: "", exists: false});
+    check("an identifier-only selection cannot retain the other account's password",
+        user().value === secondUser && !secret().value);
+    typeText(secret(), "personally-typed");
+    const beforeSwitch = current();
+    choose();
+    check("the picker cannot mix another account with a manually entered password",
+        user().value === secondUser && secret().value === "personally-typed" && current() === beforeSwitch);
+
+    mount('<form method="post"><input readonly type="email" id="person" value="' + profile +
+        '"><input type="password" id="secret" autocomplete="current-password"><button>Sign in</button></form>');
+    reply({multiple: true});
+    choose();
+    reply({manual: true, multiple: true, account: secondUser, password: "another-fake"});
+    check("a picker reply cannot switch a fixed identity or its password",
+        user().value === profile && secret().value === pass);
+
+    mount(googleIdentifier);
+    reply({multiple: true, password: ""});
+    check("the first manual lookup has its own choice ID", choose());
+    const olderChoice = current();
+    check("a second choice supersedes the first", choose() && current().id !== olderChoice.id);
+    reply({manual: true, id: olderChoice.id, account: secondUser, password: ""});
+    check("an out-of-order picker reply cannot replace the identifier", user().value === profile);
+    reply({manual: true, account: "latest@example.invalid", password: ""});
+    check("the newest picker reply still applies", user().value === "latest@example.invalid");
+
+    mount(login);
+    reply({multiple: true});
+    check("a pending picker lookup is bound to the current form", choose());
+    const interrupted = current().id;
+    user().select();
+    typeText(user(), "typed@example.invalid");
+    reply({manual: true, id: interrupted, account: secondUser, password: "another-fake"});
+    check("a trusted edit supersedes the picker reply", user().value === "typed@example.invalid" &&
+        !secret().value && onlyRequests() && !submits);
+
     mount(identifierOnly);
     check("SSO identifier-only request", current().kind === "username" && !current().wantsPassword);
     reply({ password: "" });
@@ -849,9 +963,8 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     reply();
     check("delayed login fills automatically", user().value === profile && secret().value === pass);
     mount(login);
-    deliver("choose");
-    check("explicit account chooser issues a manual request", current()?.manual);
-    reply();
+    check("explicit account chooser issues a manual request", choose());
+    reply({manual: true});
     await pause(450);
     check("injected input events do not save", onlyRequests() && submits === 0);
 

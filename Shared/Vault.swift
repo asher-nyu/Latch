@@ -93,10 +93,10 @@ struct SiteLogins: Codable, Identifiable, Equatable {
     let origin: String
     var logins: [Login] = []
     var paused = false
-    var preferred: String?
-    // Separate from an explicitly chosen default. Older sites may have no history.
+    // Old records may contain a "preferred" key. Ignore it when decoding.
+    // Only a completed sign-in can establish the most recently used login.
     var lastUsed: String?
-    // The library order is independent of the default account used by Safari.
+    // The library order is independent of the account used by Safari.
     var pinnedAccounts: Set<String>?
     var exactOnlyAccounts: Set<String>?
     var approvedForms: [String: Site.FormRoute]?
@@ -104,11 +104,14 @@ struct SiteLogins: Codable, Identifiable, Equatable {
     func limited(to route: Site.FormRoute) -> SiteLogins {
         guard Site.origin(route.page) == origin else { return SiteLogins(origin: origin) }
         let permitted = logins.filter { approvedForms?[$0.username] == route }
-        let selected = preferred.flatMap { name in permitted.contains { $0.username == name } ? name : nil }
         let recent = lastUsed.flatMap { name in permitted.contains { $0.username == name } ? name : nil }
-        return SiteLogins(origin: origin, logins: permitted, paused: paused, preferred: selected, lastUsed: recent)
+        return SiteLogins(origin: origin, logins: permitted, paused: paused, lastUsed: recent)
     }
     var id: String { origin }
+
+    func showsLastUsed(for login: Login) -> Bool {
+        logins.count > 1 && lastUsed == login.username
+    }
 
     func match(username: String?) -> Login? {
         guard !paused else { return nil }
@@ -116,7 +119,6 @@ struct SiteLogins: Codable, Identifiable, Equatable {
             return logins.first { $0.username == username }
         }
         if logins.count == 1 { return logins.first }
-        if let preferred, let fixed = logins.first(where: { $0.username == preferred }) { return fixed }
         guard let lastUsed else { return nil }
         return logins.first { $0.username == lastUsed }
     }
@@ -201,10 +203,9 @@ struct Vault {
         guard !source.paused else { return exact }
         let accounts = source.logins.filter { source.exactOnlyAccounts?.contains($0.username) != true }
         guard !accounts.isEmpty else { return exact }
-        let preferred = source.preferred.flatMap { name in accounts.contains { $0.username == name } ? name : nil }
         let authorized = source.approvedForms?.filter { pair in accounts.contains { $0.username == pair.key } }
         let recent = source.lastUsed.flatMap { name in accounts.contains { $0.username == name } ? name : nil }
-        return SiteLogins(origin: origin, logins: accounts, preferred: preferred, lastUsed: recent, approvedForms: authorized)
+        return SiteLogins(origin: origin, logins: accounts, lastUsed: recent, approvedForms: authorized)
     }
 
     func approveForm(_ route: Site.FormRoute, for login: Login) throws {
@@ -313,7 +314,6 @@ struct Vault {
         var item = existing?.0 ?? SiteLogins(origin: origin)
         guard item.origin == origin else { throw VaultError.unreadable }
         try edit(&item)
-        if !item.logins.contains(where: { $0.username == item.preferred }) { item.preferred = nil }
         if !item.logins.contains(where: { $0.username == item.lastUsed }) { item.lastUsed = nil }
         if let pins = item.pinnedAccounts {
             let remaining = pins.intersection(item.logins.map(\.username))

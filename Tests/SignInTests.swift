@@ -31,10 +31,11 @@ import Foundation
         check(choices.match(username: nil)?.username == another, "last account for empty fields")
         check(choices.match(username: name)?.username == name, "typed account takes priority")
         check(choices.match(username: "unknown") == nil, "never fill a different account")
-        choices.preferred = name
-        check(choices.match(username: "")?.username == name, "explicit default takes precedence")
-        check(choices.match(username: another)?.username == another, "entered email beats default")
-        choices.preferred = nil
+        choices.pinnedAccounts = [name]
+        check(choices.match(username: "")?.username == another, "pinning cannot override the last-used account")
+        choices.lastUsed = name
+        check(choices.match(username: "")?.username == name, "a subsequent sign-in changes the suggested account")
+        check(choices.match(username: another)?.username == another, "entered email beats the most recent sign-in")
         choices.lastUsed = "deleted@example.invalid"
         check(choices.match(username: nil) == nil, "never guess after deletion")
         choices.paused = true
@@ -219,7 +220,7 @@ import Foundation
         check(changed?.action(in: usernameOnly, automaticEnabled: true) == .skip, "stale password snapshot")
         check(changed?.action(in: site, automaticEnabled: true) == .skip, "deleted account stays deleted")
         let alternate = Login(username: "alternate", password: "other-fixture")
-        let multiple = SiteLogins(origin: host, logins: saved.logins + [alternate], preferred: name)
+        let multiple = SiteLogins(origin: host, logins: saved.logins + [alternate], lastUsed: name)
         let reuse = submission(multiple, automatic: false, account: alternate.username, value: alternate.password)
         check(reuse?.usageOnly == true && reuse?.action(in: multiple, automaticEnabled: false) == .remember,
               "unchanged login needs no save prompt even with manual saving")
@@ -236,7 +237,7 @@ import Foundation
         check(changed?.action(in: multiple, automaticEnabled: true) == .save, "unrelated addition preserves the target")
         let update = submission(multiple, account: alternate.username, value: "new-fixture")
         check(update?.original == alternate && update?.action(in: multiple, automaticEnabled: true) == .save,
-              "update the exact non-default account")
+              "update the exact account even when another was used last")
         check(update?.action(in: saved, automaticEnabled: true) == .skip, "never fall back to the remaining account")
         var edited = multiple
         edited.logins[1] = Login(username: alternate.username, password: "concurrent-edit")
@@ -245,14 +246,14 @@ import Foundation
         ambiguous.logins.append(alternate)
         check(update?.action(in: ambiguous, automaticEnabled: true) == .skip, "reject duplicate matching identities")
         check(submission(multiple, automatic: false, value: "new-fixture")?.action(in: multiple, automaticEnabled: true) == .review,
-              "an explicit default does not grant automatic saving")
+              "a previous sign-in does not grant automatic saving")
         check(submission(multiple, account: "")?.action(in: multiple, automaticEnabled: true) == .skip,
-              "an explicit default cannot supply a missing save identity")
+              "a previous sign-in cannot supply a missing save identity")
         check(submission(multiple, account: "third", value: nil)?.action(in: multiple, automaticEnabled: true) == .save,
               "a distinct username-only account can also be added")
 
         // The next page may ask for both fields again. Choosing another account
-        // on the first page must override the default, including on a rescan.
+        // on the first page must override the last sign-in, including on a rescan.
         let tab = 4
         func startStep(_ account: String, in target: SiteLogins) {
             _ = flow.propose(tab: tab, site: target, id: "identifier", kind: "username",
@@ -267,7 +268,7 @@ import Foundation
         check(flow.lookup(tab: 5, site: multiple, kind: "login", hint: "", now: date) == "",
               "a blank login in another tab cannot inherit the step")
         check(repeatedUsername() == alternate.username && repeatedUsername(after: 2) == alternate.username,
-              "a repeated editable username keeps the submitted account over the default")
+              "a repeated editable username keeps the submitted account over the last sign-in")
         check(repeatedUsername(alternate.username) == alternate.username, "matching repeated username")
         check(repeatedUsername(name) == nil, "a different page-supplied username blocks autofill")
         check(flow.propose(tab: tab, site: multiple, id: "conflict", kind: "login", username: name,

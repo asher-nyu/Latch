@@ -5,7 +5,7 @@ import SwiftUI
 /// See run-library-tests.sh. Only synthetic records are passed to this view.
 private extension LoginDetail {
     init(fixture row: AccountRow, showHistory: Bool) {
-        self.init(row: row, edit: {}, delete: {}, resume: {}, changeDefault: {}, clearHistory: {}, togglePin: {})
+        self.init(row: row, edit: {}, delete: {}, resume: {}, clearHistory: {}, togglePin: {})
         _expanded = State(initialValue: showHistory)
     }
 }
@@ -26,7 +26,7 @@ enum LibraryTests {
         checkPinnedOrder()
         checkPasteboard()
         try checkDetail()
-        print("Search, saved login counts, background refresh, pinned login order, clipboard expiry and masked login detail checks passed.")
+        print("Search, saved login counts, background refresh, pinned login order, clipboard expiry, Last Used and masked login detail checks passed.")
     }
 
     private static func checkSearch() {
@@ -114,7 +114,7 @@ enum LibraryTests {
         let first = Login(username: "alex", password: "fixture")
         let second = Login(username: "zoe", password: nil)
         var mail = SiteLogins(origin: "https://mail.example.test", logins: [second, first],
-                              preferred: first.username, pinnedAccounts: [second.username])
+                              lastUsed: first.username, pinnedAccounts: [second.username])
         var work = SiteLogins(origin: "https://work.example.test", logins: [first, second],
                               pinnedAccounts: [first.username])
         func rows(_ term: String) -> [AccountRow] {
@@ -175,11 +175,21 @@ enum LibraryTests {
             .recordingChange(from: second, at: date)
         precondition(current.history.count == 2)
         let site = SiteLogins(origin: "https://mail.example.test",
-                              logins: [current, Login(username: "zoe", password: nil)], preferred: name)
+                              logins: [current, Login(username: "zoe", password: nil)], lastUsed: name)
         return AccountRow(site: site, login: current)
     }
 
     private static func checkDetail() throws {
+        // A closed More menu won't expose its commands in a rendered snapshot.
+        for path in ["App/LoginDetail.swift", "App/LatchApp.swift", "Extension/SafariExtensionHandler.swift"] {
+            let source = try String(contentsOfFile: path, encoding: .utf8)
+            for text in ["Default Login", "Use by Default", "Use Last Login"] {
+                precondition(!source.contains(text), "Retired login option \(text) returned in \(path)")
+            }
+            if path != "App/LatchApp.swift" {
+                precondition(source.contains("\"Last Used\""), "Missing Last Used label in \(path)")
+            }
+        }
         let row = fixture("example")
         var pinnedSite = row.site
         pinnedSite.pinnedAccounts = [row.login!.username]
@@ -188,6 +198,18 @@ enum LibraryTests {
         let output = ProcessInfo.processInfo.environment["LATCH_PREVIEW_DIR"]
         for scheme in [ColorScheme.light, .dark] {
             let expanded = render(row, scheme: scheme, showHistory: true)
+            // Keep the account and credentials fixed so only the status can change.
+            func detail(lastUsed: String?, single: Bool = false) -> Data {
+                var site = row.site
+                site.lastUsed = lastUsed
+                if single { site.logins = [row.login!] }
+                return render(AccountRow(site: site, login: row.login), scheme: scheme, showHistory: true)
+            }
+            let unmarked = detail(lastUsed: nil)
+            precondition(expanded != unmarked, "Show Last Used on the most recently used account")
+            precondition(detail(lastUsed: "zoe") == unmarked, "Another account was last used")
+            precondition(detail(lastUsed: row.login!.username, single: true) == detail(lastUsed: nil, single: true),
+                         "A single login should never display Last Used")
             let pinnedDetail = render(pinned, scheme: scheme, showHistory: true)
             precondition(expanded != pinnedDetail, "Pin state should be visible")
             precondition(expanded != render(row, scheme: scheme, showHistory: false), "History did not expand")

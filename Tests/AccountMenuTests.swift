@@ -19,10 +19,26 @@ enum AccountMenuTests {
         let many = (1...18).map { Login(username: "account-\($0)@example.test", password: nil) }
         var light: Data?
         for scheme in [ColorScheme.light, .dark] {
-            func menu(_ name: String, _ accounts: [Login], preferred: Login? = nil,
+            func menu(_ name: String, _ accounts: [Login], legacyDefault: Login? = nil,
                       lastUsed: Login? = nil) throws -> (png: Data, height: CGFloat) {
-                let site = SiteLogins(origin: "https://example.test", logins: accounts,
-                                      preferred: preferred?.username, lastUsed: lastUsed?.username)
+                var site = SiteLogins(origin: "https://example.test", logins: accounts,
+                                      lastUsed: lastUsed?.username)
+                if let legacyDefault {
+                    // Existing Keychain records may still contain a retired default.
+                    let encoded = try JSONEncoder().encode(site)
+                    var record = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+                    record["preferred"] = legacyDefault.username
+                    let oldData = try JSONSerialization.data(withJSONObject: record)
+                    let restored = try JSONDecoder().decode(SiteLogins.self, from: oldData)
+                    precondition(restored == site, "Retired defaults should be ignored on upgrade")
+                    site = restored
+                }
+                let recent = accounts.first { $0.username == lastUsed?.username }
+                let expected = accounts.count == 1 ? accounts.first : recent
+                precondition(site.match(username: nil) == expected, "A retired default must not override automatic filling")
+                let marked = site.logins.filter { site.showsLastUsed(for: $0) }
+                precondition(marked == (accounts.count > 1 ? [recent].compactMap { $0 } : []),
+                             "Only the most recently used login on a multi-account site should be marked")
                 let image = render(site, scheme: scheme)
                 if let directory = ProcessInfo.processInfo.environment["LATCH_PREVIEW_DIR"] {
                     let suffix = scheme == .light ? "light" : "dark"
@@ -35,31 +51,33 @@ enum AccountMenuTests {
 
             let one = try menu("single", [first])
             let pair = try menu("choice", [first, second])
-            let preferred = try menu("preferred", [first, second], preferred: second)
+            let legacy = try menu("legacy", [first, second], legacyDefault: second)
+            let missing = try menu("removed-last", [first, second], lastUsed: long)
             let recentFirst = try menu("last-first", [first, second], lastUsed: first)
             let recentSecond = try menu("last-second", [first, second], lastUsed: second)
-            let combined = try menu("combined", [first, second], preferred: second, lastUsed: second)
-            let separate = try menu("separate", [first, second], preferred: second, lastUsed: first)
+            let combined = try menu("combined", [first, second], legacyDefault: second, lastUsed: second)
+            let separate = try menu("separate", [first, second], legacyDefault: second, lastUsed: first)
             let truncated = try menu("long", [first, long])
-            let longPreferred = try menu("long-preferred", [first, long], preferred: long)
+            let longLegacy = try menu("long-legacy", [first, long], legacyDefault: long)
             let longRecent = try menu("long-last", [first, long], lastUsed: long)
-            let longCombined = try menu("long-combined", [first, long], preferred: long, lastUsed: long)
+            let longCombined = try menu("long-combined", [first, long], legacyDefault: long, lastUsed: long)
             let scrollable = try menu("many", many)
-            let lone = try menu("single-both", [first], preferred: first, lastUsed: first)
+            let lone = try menu("single-both", [first], legacyDefault: first, lastUsed: first)
             precondition(lone.png == one.png, "A single account needs no labels")
             // A second button alone adds 36 points. Multiple accounts need heading space, too.
             precondition(pair.height > one.height + 36 && pair.height < scrollable.height)
             precondition(scrollable.height <= 260, "Long lists must scroll inside the popover")
-            for variant in [preferred, recentFirst, recentSecond, combined, separate, truncated,
-                            longPreferred, longRecent, longCombined] {
+            for variant in [legacy, missing, recentFirst, recentSecond, combined, separate, truncated,
+                            longLegacy, longRecent, longCombined] {
                 precondition(variant.height == pair.height, "Account labels must not change the menu height")
             }
-            precondition(preferred.png == pair.png, "A default alone must never add a menu label")
+            precondition(legacy.png == pair.png && missing.png == pair.png,
+                         "Neither a retired default nor a deleted account should add a label")
             precondition(recentFirst.png != pair.png && recentSecond.png != pair.png &&
                          recentFirst.png != recentSecond.png, "Last Used must follow the account that signed in")
             precondition(combined.png == recentSecond.png && separate.png == recentFirst.png,
                          "The default must not affect the Last Used label on either row")
-            precondition(longPreferred.png == truncated.png && longCombined.png == longRecent.png,
+            precondition(longLegacy.png == truncated.png && longCombined.png == longRecent.png,
                          "A default must not affect menu labels or email truncation")
             precondition(longRecent.png != truncated.png, "A long email must leave room for Last Used")
             if let light { precondition(light != pair.png, "Missing dark appearance") }
@@ -71,7 +89,7 @@ enum AccountMenuTests {
 
     private static func verifySelection(_ first: Login, _ second: Login) {
         let site = SiteLogins(origin: "https://example.test", logins: [first, second],
-                              preferred: second.username, lastUsed: first.username)
+                              lastUsed: first.username)
         var choices = [String]()
         let content = AccountList(site: site, select: { choices.append($0) })
             .padding(6).frame(width: 300).padding(12)

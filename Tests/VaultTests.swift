@@ -144,14 +144,14 @@ enum VaultTests {
             let other = try savedLogin(vault, first, username: alternate.username)
             try check(other.passwordChangedAt != nil && other.history.isEmpty, "new account has independent history")
             try check(vault.site(first).match(username: nil) == nil, "ambiguous account")
-            try vault.change(first) { $0.preferred = alternate.username }
-            try check(vault.site(first).match(username: nil) == other, "preference")
-            try check(vault.site(first).pinnedAccounts == [saved.username], "changing default preserves pin")
+            try vault.rememberUse(other, for: first)
+            try check(vault.site(first).match(username: nil) == other, "last sign-in selects the account")
+            try check(vault.site(first).pinnedAccounts == [saved.username], "remembering usage preserves pin")
             try vault.setPinned(true, for: first, username: alternate.username)
             try check(vault.site(first).pinnedAccounts == [saved.username, alternate.username], "two pins on one site")
             try vault.setPinned(false, for: first, username: saved.username)
             try check(vault.site(first).pinnedAccounts == [alternate.username], "unpin only one account")
-            try check(vault.site(first).match(username: nil) == other, "unpin preserves autofill default")
+            try check(vault.site(first).match(username: nil) == other, "unpin preserves last-used login")
             do {
                 try vault.change(first) { snapshot in
                     try vault.change(first) { $0.paused = true }
@@ -165,7 +165,7 @@ enum VaultTests {
                 site.paused = false
                 site.logins.removeAll { $0.username == alternate.username }
             }
-            try check(vault.site(first).preferred == nil, "removed account preference")
+            try check(vault.site(first).lastUsed == nil, "removed account usage")
             try check(vault.site(first).pinnedAccounts == nil, "deleting pinned login removes its pin")
             do {
                 try vault.setPinned(true, for: first, username: alternate.username)
@@ -246,22 +246,22 @@ enum VaultTests {
         } catch VaultError.changed {}
         try check(savedLogin(vault, first) == changed, "stale replacement preserves history")
 
-        try vault.change(first) { $0.preferred = changed.username }
+        try check(vault.site(first).lastUsed == changed.username, "password change preserves last sign-in")
         let alternate = Login(username: "alternate", password: "test-value-3")
         try submit(first, "login", alternate.username, alternate.password)
         let added = try savedLogin(vault, first, username: alternate.username)
         let pair = try vault.safariSite(first)
         try check(pair.logins == [changed, added] && added.password == alternate.password &&
-                  added.history.isEmpty && pair.preferred == changed.username,
-                  "automatic additional login preserves the first account and default")
+                  added.history.isEmpty && pair.lastUsed == added.username && pair.match(username: nil) == added,
+                  "automatic additional login preserves the first account and remembers the new sign-in")
         try submit(first, "login", alternate.username, "test-value-4")
         let revised = try savedLogin(vault, first, username: alternate.username)
         let afterUpdate = try vault.safariSite(first)
         try check(afterUpdate.logins == [changed, revised] && revised.password == "test-value-4" &&
-                  revised.history.map(\.password) == ["test-value-3"] && afterUpdate.match(username: nil) == changed,
+                  revised.history.map(\.password) == ["test-value-3"] && afterUpdate.match(username: nil) == revised,
                   "automatic update changes only the matching account and its history")
-        try vault.change(first) { $0.preferred = nil }
-        try check(vault.safariSite(first).match(username: nil) == revised, "clearing default restores last login")
+        try vault.rememberUse(changed, for: first)
+        try check(vault.safariSite(first).match(username: nil) == changed, "returning to the first account updates autofill")
 
         try submit(second, "username", original.username, nil)
         try check(savedLogin(vault, second) == Login(username: original.username, password: nil),
@@ -337,7 +337,7 @@ enum VaultTests {
         try check(vault.safariSite("https://www.example.org").match(username: saved.username) == saved,
                   "legacy login works on www without a migration")
         try vault.save(original, for: legacy, replacing: saved)
-        try vault.change(legacy) { $0.preferred = saved.username }
+        try vault.rememberUse(saved, for: legacy)
         try check(savedLogin(vault, legacy) == saved, "legacy date remains unknown until changed")
         try vault.change(legacy) { $0.logins[0] = updated }
         let next = try savedLogin(vault, legacy)
@@ -345,6 +345,31 @@ enum VaultTests {
                   next.history.first?.changedAt == nil && next.history.first?.password == saved.password,
                   "first change after upgrade")
         try check(savedLogin(vault, legacy, username: "sso") == Login(username: "sso", password: nil), "legacy SSO")
+
+        // A saved default in an older record must neither invent a past sign-in
+        // nor displace a different account the user actually signed in with.
+        struct LegacySelection: Encodable {
+            let origin: String
+            let logins: [Login]
+            let paused = false
+            let preferred: String
+            let lastUsed: String?
+        }
+        let accounts = try vault.site(legacy).logins
+        for recent in [nil, "sso"] as [String?] {
+            let old = LegacySelection(origin: legacy, logins: accounts, preferred: next.username, lastUsed: recent)
+            let decoded = try JSONDecoder().decode(SiteLogins.self, from: JSONEncoder().encode(old))
+            try check(decoded.lastUsed == recent && decoded.match(username: nil)?.username == recent,
+                      "legacy preferred account cannot override or substitute for last use")
+            try check(decoded.logins == accounts && decoded.match(username: next.username) == next,
+                      "legacy account choice preserves both logins, password dates and history")
+            let encoded = try JSONEncoder().encode(decoded)
+            guard let fields = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                throw Failure.check("expected a site record")
+            }
+            try check(fields["preferred"] == nil && JSONDecoder().decode(SiteLogins.self, from: encoded) == decoded,
+                      "rewriting a legacy record drops the old preference without losing account data")
+        }
     }
 
     private static func testHistory(_ vault: Vault) throws {
@@ -434,19 +459,17 @@ enum VaultTests {
         try check(vault.site(bare).lastUsed == other.username &&
                   vault.safariSite(www).match(username: nil) == otherSaved && vault.site(www).logins.isEmpty,
                   "www remembers the used account on the original record")
-        try vault.change(bare) { $0.preferred = other.username }
-        try check(vault.safariSite(www).match(username: nil)?.username == other.username, "www honors the default")
         try vault.setWWWAccess(false, for: bare, username: other.username)
         let shared = try vault.safariSite(www)
-        try check(shared.origin == www && shared.logins == [identifier] && shared.preferred == nil &&
-                  shared.lastUsed == nil, "www hides restricted accounts and their preferences")
+        try check(shared.origin == www && shared.logins == [identifier] && shared.lastUsed == nil,
+                  "www hides restricted accounts and their usage")
         do {
             try vault.rememberUse(otherSaved, for: www)
             throw Failure.check("remembered a restricted account")
         } catch VaultError.changed {}
         let restricted = try vault.site(bare)
         try check(restricted.exactOnlyAccounts == [other.username] && restricted.match(username: nil)?.username == other.username,
-                  "opt-out persists without changing the source default")
+                  "opt-out persists without changing the last login on the original site")
         try check(vault.safariSite(www + ":8443").logins.isEmpty &&
                   vault.safariSite("https://login.example.com").logins.isEmpty, "www scope")
         try rejectEdit(savedLogin(vault, bare, username: other.username), "opted-out account update")
@@ -478,7 +501,7 @@ enum VaultTests {
         try check(vault.safariSite(www).logins == [changed], "restore only one login")
         try vault.setWWWAccess(true, for: bare, username: other.username)
         try check(vault.site(bare).exactOnlyAccounts == nil &&
-                  vault.safariSite(www).match(username: nil)?.username == other.username, "restore preferred login")
+                  vault.safariSite(www).match(username: nil) == changed, "restoring access preserves the latest sign-in")
 
         let exact = Login(username: name, password: "separate-fixture")
         try vault.saveFromSafari(exact, for: www, replacing: nil)

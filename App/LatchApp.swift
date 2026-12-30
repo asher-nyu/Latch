@@ -229,8 +229,6 @@ private struct LibraryView: View {
                         removal = Editor(origin: row.site.origin, existing: row.login)
                     }, resume: {
                         update(row.site.origin) { $0.paused = false }
-                    }, changeDefault: {
-                        update(row.site.origin) { $0.preferred = row.login?.username == row.site.preferred ? nil : row.login?.username }
                     }, clearHistory: {
                         guard let login = row.login else { return }
                         do {

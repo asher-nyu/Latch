@@ -6,7 +6,6 @@ struct LoginDetail: View {
     let edit: () -> Void
     let delete: () -> Void
     let resume: () -> Void
-    let changeDefault: () -> Void
     let clearHistory: () -> Void
     let togglePin: () -> Void
     var setWWWAccess: ((Bool) -> Void)? = nil
@@ -24,8 +23,8 @@ struct LoginDetail: View {
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         if row.site.paused {
                             Button("Resume Autofill", action: resume).buttonStyle(.link)
-                        } else if row.site.logins.count > 1 && row.site.preferred == row.login?.username {
-                            Label("Default Login", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                        } else if let login = row.login, row.site.showsLastUsed(for: login) {
+                            Text("Last Used").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                     Spacer(minLength: 0)
@@ -42,9 +41,6 @@ struct LoginDetail: View {
                                 Toggle("Also Fill on \(Site.label(other))", isOn: Binding(
                                     get: { row.site.exactOnlyAccounts?.contains(login.username) != true },
                                     set: setWWWAccess))
-                            }
-                            if row.site.logins.count > 1 {
-                                Button(row.site.preferred == row.login?.username ? "Use Last Login" : "Use by Default", action: changeDefault)
                             }
                             if let login = row.login, let route = row.site.approvedForms?[login.username],
                                let destination = Site.origin(route.destination), let revokeForm {

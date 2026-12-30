@@ -83,7 +83,13 @@
         active = pending = latestRequest = null;
     }
 
-    function request(model, manual = false) {
+    // A picker click can replace our own password, never a password entered
+    // separately by the user or another application.
+    const canReplacePassword = input => !input?.value ||
+        (!edited.has(input) && inserted.get(input)?.value === input.value);
+
+    function request(model, choiceID = null) {
+        const manual = !!choiceID;
         const id = crypto.randomUUID();
         const username = identity(model);
         const frame = embedded ? LatchForms.accountFrame() : null;
@@ -92,12 +98,13 @@
         latestRequest = { id, model, username, manual, frame, points };
         post("request", {
             id, documentID, kind: model.kind, username, manual, ...editInfo(model),
+            ...(manual ? { choiceID } : {}),
             ...(frame ? { ...frame, points, accountPath: location.pathname } : {}),
             ...(verified && !manual && !model.destination && pending?.requestID &&
                 same(model, active) ? { acknowledgedID: pending.requestID } : {}),
             ...(model.destination ? { destination: model.destination, source: model.source } : {}),
-            wantsPassword: Boolean(model.password && !model.password.value && !model.newPassword &&
-                (manual || !edited.has(model.password)))
+            wantsPassword: Boolean(model.password && !model.newPassword &&
+                (manual ? canReplacePassword(model.password) : !model.password.value && !edited.has(model.password)))
         });
     }
 
@@ -167,18 +174,23 @@
         });
     }
 
-    function scan(force = false) {
+    function scan(force = false, choiceID = null) {
         notifyAccountReady();
         const model = loginForm();
         if (!model) {
             if (active) forget();
             return;
         }
+        if (choiceID && (model.kind === "signup" || model.kind === "change")) return;
+        if (choiceID && !canReplacePassword(model.password)) {
+            inform("Clear the password to switch accounts.");
+            return;
+        }
         if (!force && same(model, active)) return;
         forget();
         if (model.username) continuation = null;
         active = model;
-        request(model);
+        request(model, choiceID);
         // Some pages hydrate after the first fill or enable fields at the end
         // of an animation. Only recover our own cleared values, for a short time.
         for (const delay of [200, 600, 1400, 3200]) {
@@ -211,10 +223,15 @@
             input.dispatchEvent(new view.Event("change", { bubbles: true }));
     }
 
-    function fill(input, value, account) {
-        if (!input?.isConnected || !value || input.value || input.disabled || input.readOnly || edited.has(input)) return;
+    function fill(input, value, account, replace = false) {
+        if (!input?.isConnected || !value || input.disabled || input.readOnly) return;
+        if (!replace && (input.value || edited.has(input))) return;
+        if (replace) {
+            edited.delete(input);
+            lastTyped.delete(input);
+        }
         inserted.set(input, { value, account });
-        write(input, value);
+        if (input.value !== value) write(input, value);
     }
 
     function undo(input) {
@@ -255,18 +272,28 @@
             pending = { paused: true };
             return;
         }
+        const manual = lookup.manual && info.manual === true;
+        if (lookup.manual !== manual || (manual && (identity(model) !== lookup.username ||
+            !canReplacePassword(model.password)))) return;
         verified = info.allowSave === true;
         pending = { account: info.account || "", lookup: lookup.username, requestID: lookup.id,
             multipleSaved: info.multiple === true && info.exists === true };
         if (info.manual && !info.account) { inform("Choose a login for this site in Latch."); return; }
         if (!info.account || model.kind === "signup" || model.kind === "change") return;
-        if (lookup.manual && !nameOf(model)) continuation = null;
-        if (!accountMatches(model, info.account)) {
+        // Only a verified picker response can replace a visible editable name.
+        // Don't clear it first. Controlled fields can restore the old value
+        // synchronously, and a re-rendered field may no longer be in inserted.
+        const replaceName = manual && model.username && !model.accountHint;
+        if (!replaceName && !accountMatches(model, info.account)) {
             pending.account = "";
             return;
         }
-        if (model.username && !nameOf(model) && edited.has(model.username)) return;
-        fill(model.username, info.account, info.account);
+        if (!manual && model.username && !nameOf(model) && edited.has(model.username)) return;
+        if (manual && model.password?.value && inserted.get(model.password)?.account !== info.account) {
+            undo(model.password);
+            if (!same(loginForm(), model) || identity(model) !== lookup.username || model.password.value) return;
+        }
+        fill(model.username, info.account, info.account, replaceName);
         pending.lookup = identity(model) || lookup.username;
         if (model.kind === "username" && nameOf(model)) {
             continuation = { name: nameOf(model), until: Date.now() + 120000 };
@@ -278,7 +305,8 @@
         if (!same(current, model)) { schedule(); return; }
         if (current.username && nameOf(current) !== info.account) return;
         if (current.password && !current.newPassword && accountMatches(current, info.account)) {
-            fill(current.password, info.password, info.account);
+            if (manual && !canReplacePassword(current.password)) return;
+            fill(current.password, info.password, info.account, manual);
         }
     }
 
@@ -287,10 +315,12 @@
         if (!event.isTrusted || !ready() || input?.localName !== "input") return;
         const model = loginForm();
         if (!model || ![model.username, field(model)].includes(input)) return;
+        const interruptedChoice = latestRequest?.manual;
         inserted.delete(input);
         edited.add(input);
         lastTyped.set(input, input.value);
         if (!same(model, active)) scan();
+        else if (interruptedChoice) request(model);
         clearTimeout(matchTimer);
         if (input !== model.username) return;
         if (model.kind === "username") {
@@ -527,18 +557,8 @@
         if (event.name === "result") receiveLogin(info);
         if (event.name === "checkCompletion") checkLandingPage(info);
         if (event.name === "refresh") scan(true);
-        if (event.name === "choose") {
-            const model = loginForm();
-            if (model && model.kind !== "signup" && model.kind !== "change") {
-                clearTimeout(matchTimer);
-                undo(model.password);
-                undo(model.username);
-                if (model.password) edited.delete(model.password);
-                if (model.username) edited.delete(model.username);
-                const current = loginForm();
-                if (same(current, model)) request(current, true);
-            }
-        }
+        if (event.name === "choose" && typeof info.choiceID === "string" && info.choiceID)
+            scan(true, info.choiceID);
     });
 
     function onInput(event) {

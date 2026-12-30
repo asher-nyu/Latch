@@ -11,11 +11,11 @@ Latch fills saved usernames and passwords on sign-in pages in Safari for Mac. Yo
 
 ## Switching accounts
 
-If you’ve entered a username, Latch matches that account. On a blank form, it fills your default login or the one you last used on that site. Latch can remember the account when the site advances to verification, even before you finish that step.
+Open the Latch key in Safari’s toolbar and choose a username. Latch replaces the email on the sign-in form and fills the matching password when the site asks for it. If you typed a password yourself, clear that field before switching.
 
-Open the Latch key in Safari’s toolbar to switch accounts. When you have several logins for a site, **Last Used** marks the most recent one. If there’s no default or previous sign-in, Latch leaves the fields blank until you choose or type a username.
+With one saved login, Latch fills it automatically. With several, Latch and Safari mark the most recent sign-in as **Last Used**. A blank form starts with that account. If there’s no sign-in history yet, choose an account or type a username.
 
-To always start with one account, select **Login Options → Use by Default** in the Mac app. Choose **Use Last Login** on that account to clear the default.
+Choosing a row only fills the form. Latch remembers the account when the site advances to verification or completes sign-in.
 
 ## Automatic saving
 
@@ -51,7 +51,7 @@ If a form sends your login to a different website, Latch leaves it blank by defa
 
 The sidebar updates when Safari saves a login, even while Latch is in the background. It shows the root domain for a single host and the full addresses when several hosts share a domain. Open a login to see its exact address. Two accounts on the same site count as two logins. When you search, the count shows how many logins match out of the total.
 
-Click the pin beside **Edit** or right-click a sidebar entry and choose **Pin Login**. Pinned entries appear first in the library and in search results. Pins are independent of your autofill default.
+Click the pin beside **Edit** or right-click a sidebar entry and choose **Pin Login**. Pinned entries appear first in the library and in search results. Pinning a login leaves the last used account unchanged.
 
 Starting in 1.0.7, the app automatically requests icons directly from each visible login’s HTTPS host, even if you previously turned icons off. If standard paths fail, it checks up to 64 KB of the home page for icon links on the same origin. Requests reveal your IP address to the site and omit cookies and login details. Latch caches icons in memory and shows a letter while an icon loads or if one is unavailable.
 
