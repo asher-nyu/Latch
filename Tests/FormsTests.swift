@@ -33,6 +33,36 @@ final class FormChecks: NSObject, WKNavigationDelegate {
       };
 
       check("email and password", form(email + password + login), "login user secret -");
+      // The SurveyMonkey password step disables hit-testing on Log in
+      // until the user (or password manager) has populated the password.
+      const waitingStep = '<h1>Enter password</h1><form>' +
+        '<input type="hidden" id="username" name="username" autocomplete="username" value="a@example.invalid">' +
+        '<label for="password">Enter a password</label><input id="password" role="textbox" type="password">' +
+        '<div><button disabled type="submit" style="pointer-events:none;opacity:0.4">Log in</button></div></form>';
+      check("SurveyMonkey empty password step", waitingStep, "password - password - fixed=username");
+      check("neutral form identifier does not hide disabled login",
+        waitingStep.replace("<form>", '<form id="step" method="post">'), "password - password - fixed=username");
+      check("neutral form name does not hide disabled login",
+        waitingStep.replace("<form>", '<form name="panel-2">'), "password - password - fixed=username");
+      check("same form after typing", waitingStep.replace("disabled", "").replace("none","auto"),
+        "password - password - fixed=username");
+      for (const [description, markup] of [
+        ["recovery form identifier", waitingStep.replace("<form>", '<form id="reset-password">')],
+        ["account verification form", waitingStep.replace("<form>", '<form id="verification-code">')],
+        ["conflicting title", waitingStep.replace("<form>", "<form><h2>Enter account details</h2>")],
+        ["alternate action", waitingStep.replace("</form>", '<button type="button">Delete</button></form>')],
+        ["explicit unrelated caption", waitingStep.replace("<form>", '<form aria-label="Check your details">')],
+        ["no account", waitingStep.replace("a@example.invalid", "")],
+        ["unrelated action", waitingStep.replace("Log in", "Buy")],
+        ["hidden action", waitingStep.replace("<div>", "<div hidden>")],
+        ["multiple submit actions", waitingStep.replace("</form>", "<button>Cancel</button></form>")],
+        ["invalid password destination", waitingStep.replace("<form>", '<form method="get">')],
+        ["another site", waitingStep.replace("<form>", '<form action="https://other.invalid">')],
+        ["recovery field", waitingStep.replace("Enter a password", "Verification code")],
+        ["OTP", waitingStep.replace('role="textbox"', 'autocomplete="one-time-code"')],
+        ["disabled input", waitingStep.replace('role="textbox"', 'disabled')],
+        ["read-only field", waitingStep.replace('role="textbox"', 'readonly')]
+      ]) check("inactive password action rejects " + description, markup, "");
       // A combined heading alone cannot distinguish a login from registration.
       const social = '<button type="button">Continue with Google</button>';
       const figmaHeading = '<h1>Log in or create account</h1>';

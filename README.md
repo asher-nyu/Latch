@@ -13,9 +13,9 @@ Latch fills saved usernames and passwords on sign-in pages in Safari for Mac. Yo
 
 Open the Latch key in Safari’s toolbar and choose a username. Latch replaces the email on the sign-in form and fills the matching password when the site asks for it. If you typed a password yourself, clear that field before switching.
 
-With one saved login, Latch fills it automatically. With several, Latch and Safari mark the most recent sign-in as **Last Used**. A blank form starts with that account. If there’s no sign-in history yet, choose an account or type a username.
+With one saved login, Latch fills it automatically. With several, the account marked **Last Used** fills the next blank form. If none is marked, choose an account or type a username.
 
-Choosing a row only fills the form. Latch remembers the account when the site advances to verification or completes sign-in.
+As soon as Latch fills the account you choose, **Last Used** moves to that account in both Safari and the Mac app. You can refresh the page without signing in and Latch will fill the same account again. If you type a different login, Latch remembers it when the site advances to verification or completes sign-in.
 
 ## Automatic saving
 

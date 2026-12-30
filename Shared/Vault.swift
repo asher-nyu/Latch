@@ -94,7 +94,7 @@ struct SiteLogins: Codable, Identifiable, Equatable {
     var logins: [Login] = []
     var paused = false
     // Old records may contain a "preferred" key. Ignore it when decoding.
-    // Only a completed sign-in can establish the most recently used login.
+    // An accepted picker fill or a completed sign-in establishes the most recently used login.
     var lastUsed: String?
     // The library order is independent of the account used by Safari.
     var pinnedAccounts: Set<String>?
@@ -247,7 +247,7 @@ struct Vault {
         }
     }
 
-    /// A completed sign-in with an unchanged login updates only the account selection.
+    /// A confirmed picker fill or completed sign-in updates only the account selection.
     func rememberUse(_ login: Login, for origin: String) throws {
         let exact = try site(origin)
         guard !exact.paused else { throw VaultError.changed }

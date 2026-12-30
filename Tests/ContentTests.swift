@@ -734,7 +734,13 @@ final class ContentTests: NSObject, WKNavigationDelegate {
             check(name + " " + action + " replaces the visible login", user().value === account &&
                 (!combined || secret().value === password));
         }
-        check(name + " choosing an account never submits or saves", onlyRequests() && !submits);
+        const fills = messages("choiceFilled");
+        const choices = messages("request").filter(m => m.manual);
+        check(name + " reports each switch immediately, without credentials", fills.length === 3 &&
+            fills.every((m,i) => m.id === choices[i].id && m.documentID === choices[i].documentID &&
+                Object.keys(m).sort().join() === "documentID,id,name,origin"));
+        check(name + " choosing an account never submits or saves",
+            sent.every(m => ["request","choiceFilled"].includes(m.name)) && !submits);
         if (!combined) {
             mount(passwordOnly);
             check("the password step follows the chosen identifier", current()?.username === secondUser &&
@@ -779,7 +785,7 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     choose();
     reply({manual: true, multiple: true, account: secondUser, password: "", exists: false});
     check("an identifier-only selection cannot retain the other account's password",
-        user().value === secondUser && !secret().value);
+        user().value === secondUser && !secret().value && messages("choiceFilled").length === 1);
     typeText(secret(), "personally-typed");
     const beforeSwitch = current();
     choose();
@@ -792,7 +798,14 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     choose();
     reply({manual: true, multiple: true, account: secondUser, password: "another-fake"});
     check("a picker reply cannot switch a fixed identity or its password",
-        user().value === profile && secret().value === pass);
+        user().value === profile && secret().value === pass && onlyRequests());
+
+    mount(login);
+    reply({multiple: true});
+    choose();
+    secret().addEventListener("input", () => { secret().value = ""; });
+    reply({manual: true, account: secondUser, password: "another-fake"});
+    check("a rejected password fill never moves Last Used", !secret().value && onlyRequests());
 
     mount(googleIdentifier);
     reply({multiple: true, password: ""});
@@ -800,9 +813,10 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     const olderChoice = current();
     check("a second choice supersedes the first", choose() && current().id !== olderChoice.id);
     reply({manual: true, id: olderChoice.id, account: secondUser, password: ""});
-    check("an out-of-order picker reply cannot replace the identifier", user().value === profile);
+    check("an out-of-order picker reply cannot replace the identifier", user().value === profile && onlyRequests());
     reply({manual: true, account: "latest@example.invalid", password: ""});
-    check("the newest picker reply still applies", user().value === "latest@example.invalid");
+    check("the newest picker reply still applies", user().value === "latest@example.invalid" &&
+        messages("choiceFilled").length === 1 && messages("choiceFilled")[0].id === current().id);
 
     mount(login);
     reply({multiple: true});
@@ -966,7 +980,8 @@ final class ContentTests: NSObject, WKNavigationDelegate {
     check("explicit account chooser issues a manual request", choose());
     reply({manual: true});
     await pause(450);
-    check("injected input events do not save", onlyRequests() && submits === 0);
+    check("injected input events do not save", messages("choiceFilled").length === 1 &&
+        sent.every(m => ["request","choiceFilled"].includes(m.name)) && submits === 0);
 
     mount(login);
     const originalLookup = current().id;

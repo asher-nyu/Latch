@@ -3,7 +3,15 @@ import SwiftUI
 
 final class SafariExtensionHandler: SFSafariExtensionHandler {
     private static let panel = LoginPopover()
-    private static var selections: [SFSafariPage: (id: String, origin: String, username: String, until: Date)] = [:]
+    private struct PickerChoice {
+        let id = UUID().uuidString
+        let origin: String
+        let username: String
+        let until = Date().addingTimeInterval(5)
+        // Keep only the identity of the reply, never the password or its history.
+        var reply: (id: String, document: String, changedAt: Date?, hasPassword: Bool)?
+    }
+    private static var selections: [SFSafariPage: PickerChoice] = [:]
     private static var latestLookups: [SFSafariPage: String] = [:]
     private static var flow = SignInFlow<SFSafariTab>()
     // A redirect can invalidate Safari's page properties before it delivers
@@ -172,6 +180,27 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
     override func messageReceived(withName name: String, from page: SFSafariPage, userInfo: [String: Any]?) {
         guard let info = userInfo, let origin = info["origin"] as? String,
               let id = info["id"] as? String, UUID(uuidString: id) != nil else { return }
+        if name == "choiceFilled" {
+            // The isolated script confirms the fields accepted the fill. Only
+            // the native picker can name the login or authorize this update.
+            guard info.count == 3, let document = info["documentID"] as? String else { return }
+            DispatchQueue.main.async {
+                guard let choice = Self.selections[page], let reply = choice.reply,
+                      choice.until > Date(), choice.origin == origin,
+                      reply.id == id, reply.document == document else { return }
+                Self.selections[page] = nil
+                guard let site = try? Vault.shared.safariSite(origin),
+                      let login = site.match(username: choice.username),
+                      login.passwordChangedAt == reply.changedAt,
+                      (login.password != nil) == reply.hasPassword else { return }
+                // An older response from another tab must not undo this choice.
+                Self.selections = Self.selections.filter {
+                    $0.value.origin != origin || $0.value.until > choice.until
+                }
+                try? Vault.shared.rememberUse(login, for: origin)
+            }
+            return
+        }
         if name == "dialogReady" || (name == "request" && info["parentOrigin"] != nil) {
             Self.dialogMessage(name, page: page, origin: origin, id: id, info: info)
             return
@@ -179,7 +208,8 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         if name == "accountReady" {
             // The landing script can ask for a check but cannot supply a
             // submission ID or authorize a save. Re-read Safari's current URL.
-            guard info.count == 2, SiteLogins(origin: origin).standaloneSignIn != nil else { return }
+            guard info.count == 2,
+                  origin == SiteLogins.surveyHome || SiteLogins(origin: origin).standaloneSignIn != nil else { return }
             page.getContainingTab { tab in
                 page.getPropertiesWithCompletionHandler { properties in
                     guard let properties, properties.isActive, let url = properties.url,
@@ -266,6 +296,7 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         // Don't let an earlier auto-fill evict a later verified picker lookup.
         if name == "request" {
             DispatchQueue.main.async {
+                if Self.selections[page]?.reply != nil { Self.selections[page] = nil }
                 Self.latestLookups[page] = id
                 DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
                     if Self.latestLookups[page] == id { Self.latestLookups[page] = nil }
@@ -360,13 +391,15 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
         // or its two-step login. An older lookup may finish after a newer click.
         var chosen: String?
         if manual {
-            guard let choice = selections[page], choice.id == info["choiceID"] as? String,
+            guard var choice = selections[page], choice.reply == nil, choice.id == info["choiceID"] as? String,
                   choice.origin == site.origin, choice.until > Date(),
-                  kind != "signup", kind != "change", site.match(username: choice.username) != nil else {
+                  let document = info["documentID"] as? String, UUID(uuidString: document) != nil,
+                  kind != "signup", kind != "change", let login = site.match(username: choice.username) else {
                 page.dispatchMessageToScript(withName: "result", userInfo: result)
                 return
             }
-            selections[page] = nil
+            choice.reply = (id, document, login.passwordChangedAt, login.password != nil)
+            selections[page] = choice
             flow.cancel(tab: tab)
             chosen = choice.username
         }
@@ -513,8 +546,9 @@ final class SafariExtensionHandler: SFSafariExtensionHandler {
     }
 
     static func choose(_ username: String, for site: SiteLogins, in page: SFSafariPage) {
-        let id = UUID().uuidString
-        selections[page] = (id, site.origin, username, Date().addingTimeInterval(5))
+        let choice = PickerChoice(origin: site.origin, username: username)
+        let id = choice.id
+        selections[page] = choice
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             if selections[page]?.id == id { selections[page] = nil }
         }

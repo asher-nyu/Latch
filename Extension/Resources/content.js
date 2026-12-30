@@ -298,16 +298,25 @@
         if (model.kind === "username" && nameOf(model)) {
             continuation = { name: nameOf(model), until: Date.now() + 120000 };
         }
-        if (!info.password || !ready()) return;
+        if (!ready() || (!info.password && !manual)) return;
         // The username input handler may have replaced either control, moved
         // to a new account, or changed where this form submits.
         const current = loginForm();
         if (!same(current, model)) { schedule(); return; }
         if (current.username && nameOf(current) !== info.account) return;
-        if (current.password && !current.newPassword && accountMatches(current, info.account)) {
+        if (info.password && current.password && !current.newPassword && accountMatches(current, info.account)) {
             if (manual && !canReplacePassword(current.password)) return;
             fill(current.password, info.password, info.account, manual);
         }
+        // A deliberate choice counts as use once the visible fields accept it.
+        // Echo only the request identity. The native picker knows the account.
+        if (!manual || !ready() || !same(current, loginForm())) return;
+        const accepted = (input, value) => input && value && input.value === value &&
+            inserted.get(input)?.account === info.account && !edited.has(input);
+        if (current.username && !accepted(current.username, info.account)) return;
+        if (current.password && (info.exists || !current.username) &&
+            !accepted(current.password, info.password)) return;
+        if (current.username || current.password) post("choiceFilled", { id: info.id, documentID });
     }
 
     function typed(event) {
@@ -363,6 +372,8 @@
     }
 
     const stockParent = !embedded && ["https://www.shutterstock.com", "https://shutterstock.com"].includes(origin);
+    const surveyParent = !embedded && origin === "https://www.surveymonkey.com";
+    const surveyRoute = () => surveyParent && /^\/(?:(?:home|dashboard|my-surveys)\/?)?$/.test(location.pathname);
     const accountRoute = () => stockParent && (location.pathname === "/" ||
         /^\/account(?:\/profile)?\/?$/.test(location.pathname));
     let notifiedRoute;
@@ -371,8 +382,9 @@
     // Reuse the existing mutation scan. This signal carries no page content
     // and only asks Safari to check for a pending offer.
     function notifyAccountReady() {
-        if (!accountRoute() || notifiedRoute === location.pathname || !ready()) return;
-        if (location.pathname === "/" && (!document.querySelector('[data-automation="user_Avatar"]') ||
+        if ((!accountRoute() && !surveyRoute()) || notifiedRoute === location.pathname || !ready()) return;
+        if (surveyParent && !accountPageReady()) return;
+        if (stockParent && location.pathname === "/" && (!document.querySelector('[data-automation="user_Avatar"]') ||
             !accountPageReady())) return;
         notifiedRoute = location.pathname;
         post("accountReady", { id: documentID });
@@ -381,10 +393,23 @@
     // A public page without a login form is not proof of authentication.
     // Check only the account UI on the return from the standalone sign-in.
     function accountPageReady() {
-        if (!accountRoute()) return false;
+        if (!accountRoute() && !surveyRoute()) return false;
         const shown = (selector, test = () => true) => Array.from(document.querySelectorAll(selector))
             .some(el => !el.closest('[hidden],[inert],[aria-hidden="true"]') &&
                 el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && test(el));
+        if (surveyParent) {
+            // The public home page also offers survey creation. Require a
+            // signed-in account control as well as the workspace action.
+            const caption = el => (el.getAttribute("aria-label") || el.innerText || "").trim();
+            if (shown("a,button,[role=button]", el => /^(?:log|sign)\s*in$/i.test(caption(el)))) return false;
+            if (hasSignOut()) return true;
+            const profile = shown('header button,nav button,[role=banner] [role=button],a[href]', el =>
+                /^(?:(?:my |user )?(?:profile|account)(?: menu)?|open (?:profile|account) menu)$/i.test(caption(el)) ||
+                (el.origin === origin && /^\/user\/account\/?$/.test(el.pathname)));
+            const workspace = shown('a,button,[role=button],h1,h2', el =>
+                /^(?:create (?:a )?survey|my surveys|all surveys|your surveys|recent surveys)$/i.test(caption(el)));
+            return profile && workspace;
+        }
         if (shown('[data-automation="loginButton"]') || shown("iframe[src]", frame => {
             const box = frame.getBoundingClientRect();
             if (!box.width || !box.height) return false;
@@ -424,7 +449,7 @@
         // must instead pass completionCheck for the actual submitted field.
         if (!info.id || !info.submittedDocument || info.submittedDocument === documentID) return;
         const accountReturn = info.accountReturn === true;
-        if (accountReturn && (embedded || info.kind !== "login" || (!stockParent && !info.dialogOrigin))) return;
+        if (accountReturn && (embedded || info.kind !== "login" || (!stockParent && !surveyParent && !info.dialogOrigin))) return;
         const reply = { id: info.id, kind: info.kind };
         if (accountReturn) reply.accountReturn = true;
         const status = () => {

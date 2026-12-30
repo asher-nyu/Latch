@@ -24,6 +24,14 @@ globalThis.makeFixture = (key, user, secret) => {
     const next = '<button data-action type="button"><span>Next</span></button>';
     const provider = '<button type="button">Sign in with Google</button>';
     switch (key) {
+    case "surveymonkey":
+        nativeSubmit = true;
+        show("email", `<h1>Log in</h1><form>
+            <label for="username">Email</label>
+            <input data-email id="username" name="username" autocomplete="username" type="email">
+            <button data-action type="submit">Next</button>
+        </form>`);
+        break;
     case "doxy":
         show("email", `<form method="post">
             <h1>Sign in</h1>
@@ -136,7 +144,22 @@ globalThis.makeFixture = (key, user, secret) => {
         if (state === "email") {
             submittedEmail = view.email.value;
             if (submittedEmail !== user) return reject();
-            if (key === "doxy") {
+            if (key === "surveymonkey") {
+                // Only the hidden account survives. The form itself has no heading
+                // and its sole submit button cannot receive hits until an input event.
+                show("password", `<h1>Enter password</h1><form>
+                    <input data-email type="hidden" id="username" name="username" autocomplete="username">
+                    <label for="password">Enter a password</label>
+                    <input data-password type="password" id="password" role="textbox">
+                    <div><button data-action type="submit" disabled style="pointer-events:none;opacity:.4">Log in</button></div>
+                </form>`);
+                view.email.value = submittedEmail;
+                view.password.addEventListener("input", () => {
+                    view.action.disabled = !view.password.value;
+                    view.action.style.pointerEvents = view.action.disabled ? "none" : "auto";
+                    view.action.style.opacity = view.action.disabled ? ".4" : "1";
+                });
+            } else if (key === "doxy") {
                 state = "login";
                 view.password.hidden = false;
                 view.action.textContent = "Sign in";

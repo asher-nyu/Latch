@@ -147,6 +147,37 @@ import Foundation
                   repeatVisit?.action(in: accounts, automaticEnabled: true) == .remember, "last-used account after redirect")
             flow.cancel(tab: tab)
         }
+        do {
+            let source = SiteLogins(origin: "https://auth-us.surveymonkey.com")
+            let tab = 91
+            let home = URL(string: "https://www.surveymonkey.com/home/")!
+            func submission(_ sourceSite: SiteLogins, path: String = "/login", document: String? = "password-page")
+                -> SignInFlow<Int>.Offer? {
+                flow.propose(tab: tab, site: sourceSite, id: "survey", kind: "password", username: name,
+                             password: test, automatic: true, verifiedPath: path, submittedDocument: document)
+            }
+            let offer = submission(source)!
+            check(offer.allowsAccountReturn(to: home), "SurveyMonkey regional sign-in returns to Home")
+            check(!offer.requiresAccountReturn, "same-host verification step can also complete")
+            check(flow.accountReturn(tab: tab, to: home, document: "new")?.id == offer.id, "SurveyMonkey tab")
+            check(flow.accountReturn(tab: tab, to: home, document: "password-page") == nil, "original document")
+            check(flow.accountReturn(tab: tab + 1, to: home, document: "new") == nil, "other tab")
+            for address in ["https://www.surveymonkey.com/login/callback", "https://www.surveymonkey.com/login",
+                            "https://www.surveymonkey.com/r/example", "https://www.surveymonkey.com/%68ome/",
+                            "https://surveymonkey.com/home/", "https://www.surveymonkey.com:444/home/",
+                            "http://www.surveymonkey.com/home/", "https://www.surveymonkey.com.example.invalid/home/"] {
+                check(!offer.allowsAccountReturn(to: URL(string: address)!), "SurveyMonkey rejects unrelated returns")
+            }
+            check(offer.action(in: source, automaticEnabled: true) == .save, "save to the regional login host")
+            check(offer.action(in: SiteLogins(origin: SiteLogins.surveyHome), automaticEnabled: true) == .skip,
+                  "the home page never receives a credential")
+            check(flow.returnedToLogin(tab: tab, origin: source.origin, path: "/login", document: "retry"),
+                  "a new login cancels the previous submission")
+            check(submission(source, path: "/reset")?.allowsAccountReturn(to: home) == false, "reject password reset")
+            check(submission(source, document: nil)?.allowsAccountReturn(to: home) == false, "missing document")
+            check(submission(site)?.allowsAccountReturn(to: home) == false, "unrelated login origin")
+            flow.cancel(tab: tab)
+        }
         func propose(_ id: String, _ kind: String, _ account: String, _ value: String?,
                      tab: Int = 1, at target: SiteLogins? = nil) -> Bool {
             flow.propose(tab: tab, site: target ?? site, id: id, kind: kind,

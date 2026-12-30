@@ -89,7 +89,7 @@
         return false;
     }
 
-    function visible(element) {
+    function visible(element, inactiveCaption = false) {
         if (acrossHosts(element, "[hidden], [inert], [aria-hidden=true]")) return false;
         if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
         const box = element.getBoundingClientRect();
@@ -101,7 +101,13 @@
         // behind overlays. A floating label can cover part of a real field.
         return [0.5, 0.25, 0.75].some(fraction => {
             const x = box.left + box.width * fraction, y = box.top + box.height / 2;
-            if (!exposed(element, x, y)) return false;
+            if (!exposed(element, x, y)) {
+                // A disabled submit button can use pointer-events:none. Only
+                // its own wrapper may receive the hit, never an overlay. This
+                // exception is for reading a caption, never for an input.
+                if (!inactiveCaption || element.getRootNode().elementFromPoint?.(x, y) !== element.parentElement)
+                    return false;
+            }
             // An isolated account frame can hit-test its own inputs only.
             // Its parent separately tests the corresponding points before
             // the native extension may release a result.
@@ -312,7 +318,11 @@
         // Keep phrase matching within one caption. "Show password" followed
         // by "New here?" must not produce a new-password signal.
         const purpose = [metadata, ...headings, ...submit, ...captions].join("\n");
-        return { purpose, advances, adjacent, explicitLogin, verifies };
+        // A neutral id/name (for example "step") isn't a competing caption.
+        // Still check those attributes in purpose for recovery, OTP and other exclusions.
+        const noCaption = !words(form.getAttribute("aria-label")) && !headings.length &&
+            !submit.length && !secondary.length;
+        return { purpose, advances, adjacent, explicitLogin, verifies, noCaption };
     }
 
     function fixedIdentities(form, editable) {
@@ -328,6 +338,18 @@
         });
     }
 
+    function waitingForPassword(form, password, account) {
+        if (form.tagName !== "FORM" || !account?.value.trim() || account.type !== "hidden" ||
+            !account.autocomplete.split(/\s+/).includes("username") ||
+            !/\bpassword\b/.test(words(password.id, password.name)) ||
+            !/\bpassword\b/.test(fieldLabel(password))) return false;
+        const actions = Array.from(form.elements).filter(control => control.type === "submit");
+        const [button] = actions;
+        return actions.length === 1 && button.tagName === "BUTTON" && button.disabled &&
+            form.contains(button) && /^(?:log in|sign in)$/.test(buttonCaption(button)) &&
+            getComputedStyle(button).pointerEvents === "none" && visible(button, true);
+    }
+
     function classify(form, inputs, includeReviewable) {
         const secrets = inputs.filter(input => input.type === "password");
         let destination = null;
@@ -336,7 +358,7 @@
             if (!includeReviewable || secrets.length !== 1 || !(destination = reviewablePost(form))) return null;
         }
         const identifier = !secrets.length && inputs.length === 1 ? inputs[0] : null;
-        const { purpose, advances, adjacent, explicitLogin, verifies } = context(form, secrets.length === 1 && !destination, identifier);
+        const { purpose, advances, adjacent, explicitLogin, verifies, noCaption } = context(form, secrets.length === 1 && !destination, identifier);
         if (unrelated.test(purpose) || recovery.test(purpose) || acrossHosts(form, '[role=search], search')) return null;
 
         const users = [];
@@ -416,6 +438,9 @@
         if (!current.length && !username && !login.test(purpose)) {
             // A generic Continue button is insufficient on its own. Require
             // either the account from the previous step or a named password.
+            if (noCaption && inputs.length === 1 && waitingForPassword(form, password, accountHint)) {
+                return result("password", password);
+            }
             if (advances) {
                 if (!accountHint && !/\b(?:password|passwd|pwd|passphrase)\b/.test(hints(password))) return null;
             } else {

@@ -1,6 +1,9 @@
 import Foundation
 
 extension SiteLogins {
+    static let surveyHome = "https://www.surveymonkey.com"
+    static let surveySignIn = "https://auth-us.surveymonkey.com"
+
     // Open the first-party login in the same tab, without trusting an
     // iframe URL supplied by the surrounding page.
     var standaloneSignIn: URL? {
@@ -28,15 +31,27 @@ struct SignInFlow<Tab: Hashable> {
         let submittedDocument: String?
         let embeddingOrigin: String?
         var usageOnly: Bool { original == login }
+        private var surveyReturn: Bool {
+            (automatic || usageOnly) && embeddingOrigin == nil &&
+                verifiedAccountSignIn && submittedDocument != nil && origin == SiteLogins.surveySignIn
+        }
+        var checksLoginReturn: Bool { requiresAccountReturn || surveyReturn }
         var requiresAccountReturn: Bool {
             (automatic || usageOnly) && (embeddingOrigin != nil ||
                 (verifiedAccountSignIn && origin == "https://accounts.shutterstock.com"))
         }
 
-        // Only the inverse of a known standalone login route can report a
-        // successful return. The landing site never becomes a vault origin.
+        // Only a status check can cross back to an account home. Keep the
+        // login on the original host and never accept a callback as proof.
         func allowsAccountReturn(to url: URL) -> Bool {
-            guard requiresAccountReturn, let landing = Site.origin(url.absoluteString) else { return false }
+            guard let landing = Site.origin(url.absoluteString) else { return false }
+            if surveyReturn {
+                guard landing == SiteLogins.surveyHome,
+                      let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
+                else { return false }
+                return ["", "/", "/home", "/home/", "/dashboard", "/dashboard/", "/my-surveys", "/my-surveys/"].contains(path)
+            }
+            guard requiresAccountReturn else { return false }
             if let embeddingOrigin, origin != "https://accounts.shutterstock.com" {
                 return landing == embeddingOrigin && Site.canEmbedLogin(parent: embeddingOrigin, account: origin)
             }
@@ -50,8 +65,7 @@ struct SignInFlow<Tab: Hashable> {
 
         func action(in site: SiteLogins, automaticEnabled: Bool) -> SaveAction {
             guard !site.paused, site.origin == origin else { return .skip }
-            // Recheck only the submitted account. A default can guide filling
-            // but must never redirect a save to another username.
+            // A more recent account choice must never redirect this save.
             let matches = site.logins.filter { $0.username == login.username }
             guard matches.count <= 1, matches.first == original else { return .skip }
             if usageOnly { return .remember }
@@ -166,7 +180,7 @@ struct SignInFlow<Tab: Hashable> {
     // Debounced lookups and edits in the original document must not cancel it.
     mutating func returnedToLogin(tab: Tab, origin: String, path: String, document: String,
                                  now: Date = Date()) -> Bool {
-        guard let offer = offers[tab], offer.until > now, offer.requiresAccountReturn,
+        guard let offer = offers[tab], offer.until > now, offer.checksLoginReturn,
               origin == offer.origin, (path == "/login" || offer.embeddingOrigin != nil),
               let submitted = offer.submittedDocument, submitted != document else { return false }
         cancel(tab: tab)

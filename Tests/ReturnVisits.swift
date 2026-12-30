@@ -14,6 +14,11 @@
             let body: String
             if url == Self.profileURL {
                 body = #"<main><h2>My Account</h2><h1>Profile</h1><a href="/account/profile">Profile</a></main>"#
+            } else if url == Self.surveyHomeURL {
+                body = """
+                    <header><button aria-label="My Account">Profile</button></header>
+                    <main><h1>Home</h1><button>Create survey</button></main>
+                    """
             } else if url == Self.homeURL {
                 // The closed profile menu has no account/profile link.
                 body = """
@@ -28,9 +33,12 @@
                 body = ""
             }
             pendingHTML = url
+            // SurveyMonkey's disabled button uses inline styles. All external
+            // resources and real form submissions remain blocked.
+            let styles = url == loginURL && origin == Self.surveyOrigin ? "; style-src 'unsafe-inline'" : ""
             web.loadHTMLString("""
                 <html><head><meta http-equiv="Content-Security-Policy"
-                content="default-src 'none'; form-action 'none'; base-uri 'none'"></head><body>\(body)</body></html>
+                content="default-src 'none'; form-action 'none'; base-uri 'none'\(styles)"></head><body>\(body)</body></html>
                 """, baseURL: url)
         }
 
@@ -56,23 +64,32 @@
             Self.fail("\(key), \(visit): navigation: \(error.localizedDescription)")
         }
         nonisolated private static let accountOrigin = "https://accounts.shutterstock.com"
-        nonisolated private static let landingOrigin = "https://www.shutterstock.com"
-        private static let profileURL = URL(string: landingOrigin + "/account/profile")!
-        private static let homeURL = URL(string: landingOrigin + "/")!
+        nonisolated private static let stockLanding = "https://www.shutterstock.com"
+        nonisolated private static let surveyOrigin = "https://auth-us.surveymonkey.com"
+        nonisolated private static let surveyLanding = "https://www.surveymonkey.com"
+        private static let profileURL = URL(string: stockLanding + "/account/profile")!
+        private static let homeURL = URL(string: stockLanding + "/")!
+        private static let surveyHomeURL = URL(string: surveyLanding + "/home/")!
         nonisolated private static let layouts = ["doxy", "elementor", "cloud", "business", "istock", "shutterstock"]
             .map { ($0, "https://" + $0 + ".example.invalid") } + [
                 ("shutterstock-username", accountOrigin), ("shutterstock-email", accountOrigin),
-                ("shutterstock", accountOrigin), ("shutterstock-home", accountOrigin)
+                ("shutterstock", accountOrigin), ("shutterstock-home", accountOrigin),
+                ("surveymonkey", surveyOrigin)
             ]
         // The isolated host also uses this list for cleanup after a failed test.
-        nonisolated static var origins: [String] { Array(Set(layouts.map { $0.1 })) + [landingOrigin] }
+        nonisolated static var origins: [String] { Array(Set(layouts.map { $0.1 })) + [stockLanding, surveyLanding] }
         private let web: WKWebView
         private let window: NSWindow
         private let world = WKContentWorld.world(name: "LatchReturnTest")
         private let vault: Vault
         private let preference: SavePreference
         private let origin: String
-        private var accountReturn: Bool { origin == Self.accountOrigin }
+        private var accountReturn: Bool { origin == Self.accountOrigin || origin == Self.surveyOrigin }
+        private var landingOrigin: String { origin == Self.surveyOrigin ? Self.surveyLanding : Self.stockLanding }
+        private var landingURL: URL {
+            if origin == Self.surveyOrigin { return Self.surveyHomeURL }
+            return key == "shutterstock-home" ? Self.homeURL : Self.profileURL
+        }
         private var loginURL: URL {
             let path = key == "shutterstock-home" ? "/login?next=fixture" : (accountReturn ? "/login" : "/signin")
             return URL(string: origin + path)!
@@ -156,7 +173,8 @@
                         }
                         try vault.change(origin) { $0.logins.removeAll() }
                         guard try vault.all().isEmpty else { fail("test record left over") }
-                        let result = key == "shutterstock-home" ? "return to signed-in homepage" :
+                        let result = key == "surveymonkey" ? "two-step login and redirect to Home" :
+                            key == "shutterstock-home" ? "return to signed-in homepage" :
                             origin == accountOrigin ? "redirect to account profile" :
                             ["elementor", "business"].contains(key)
                             ? "password accepted, verification challenge untouched" : "signed in"
@@ -214,7 +232,7 @@
         }
 
         private func load(refresh: Bool = false, profile: Bool = false) async throws {
-            let url = profile ? (key == "shutterstock-home" ? Self.homeURL : Self.profileURL) : loginURL
+            let url = profile ? landingURL : loginURL
             pageReady = false
             if refresh {
                 check(web.reload() != nil, "WebKit could not reload")
@@ -229,7 +247,7 @@
             check(
                 try await js(
                     "return location.origin === expected && !('fixture' in globalThis)",
-                    ["expected": profile ? Self.landingOrigin : origin],
+                    ["expected": profile ? landingOrigin : origin],
                     page: true) as? Bool == true,
                 "did not load a new document")
             // Exercise discovery when the standalone page mounts its form
@@ -287,6 +305,9 @@
             requestID = info["id"] as? String
             let site = try vault.safariSite(origin)
             let hint = info["username"] as? String ?? ""
+            if origin == Self.surveyOrigin && kind == "password" {
+                check(hint == user, "password lookup lost the submitted account")
+            }
             let username = flow.lookup(
                 tab: tab, site: site, kind: kind, hint: hint,
                 usernameEdited: info["usernameEdited"] as? Bool == true)
@@ -330,14 +351,19 @@
         private func completion(id: String, kind: String) async throws -> SignInFlow<Int>.Offer {
             var expectedKeys: Set<String> = ["name", "origin", "id", "kind"]
             if accountReturn {
-                guard let documentID, kind == "login", let offer = flow.pending(tab: tab, id: id) else {
+                guard let documentID, kind == (origin == Self.surveyOrigin ? "password" : "login"),
+                      let offer = flow.pending(tab: tab, id: id) else {
                     Self.fail("missing standalone sign-in")
                 }
                 try await load(profile: true)
                 guard let landing = web.url, offer.allowsAccountReturn(to: landing) else {
                     Self.fail("profile return was not recognized")
                 }
-                let ready = try await message("accountReady", from: Self.landingOrigin)
+                check(flow.accountReturn(tab: tab, to: landing, document: documentID) == nil,
+                      "the submitted document should not confirm its own redirect")
+                check(!offer.allowsAccountReturn(to: origin == Self.surveyOrigin ? Self.profileURL : Self.surveyHomeURL),
+                      "another site's account page could confirm this submission")
+                let ready = try await message("accountReady", from: landingOrigin)
                 guard Set(ready.keys) == ["name", "origin", "id"], let next = ready["id"] as? String,
                       flow.accountReturn(tab: tab, to: landing, document: next)?.id == id
                 else { Self.fail("profile readiness must match the pending login on this tab") }
@@ -346,11 +372,11 @@
                     receive({name: 'checkCompletion', message: {
                         id, origin, kind: 'login', submittedDocument, accountReturn: true
                     }});
-                    """, ["id": id, "origin": Self.landingOrigin, "submittedDocument": documentID])
+                    """, ["id": id, "origin": landingOrigin, "submittedDocument": documentID])
                 expectedKeys.insert("accountReturn")
             }
-            let info = try await message("finished", from: accountReturn ? Self.landingOrigin : origin)
-            guard info["id"] as? String == id, info["kind"] as? String == kind,
+            let info = try await message("finished", from: accountReturn ? landingOrigin : origin)
+            guard info["id"] as? String == id, info["kind"] as? String == (accountReturn ? "login" : kind),
                 Set(info.keys) == expectedKeys, !accountReturn || info["accountReturn"] as? Bool == true,
                 let candidate = flow.take(tab: tab, id: id), candidate.origin == origin
             else { Self.fail("completion did not match the submitted pair") }
@@ -378,7 +404,7 @@
         }
 
         private func signIn(first: Bool, newDocument: Bool, switchAccount: Bool = false) async throws {
-            let split = !accountReturn && !["istock", "shutterstock"].contains(key)
+            let split = origin != Self.accountOrigin && !["istock", "shutterstock"].contains(key)
             let initial = try vault.safariSite(origin)
             try await lookup(split ? "username" : "login", newDocument: newDocument)
             if first || switchAccount {
@@ -396,7 +422,7 @@
                     "return fixture.email.value === user && (!split || !fixture.password?.value)",
                     ["user": user, "split": split], page: true) as? Bool == true, "email or hidden field mismatch")
             var kind = "login"
-            if first && accountReturn {
+            if first && accountReturn && !split {
                 // A pause before the password triggers a second lookup. Wait
                 // for the actual request and reply before typing the password.
                 try await lookup(kind, editedUsername: true)
@@ -406,6 +432,13 @@
                 if key == "elementor" {
                     check(try await js("return fixture.state === 'login' && fixture.password.checkVisibility()",
                                        page: true) as? Bool == true, "primary Continue did not reveal the password")
+                } else if key == "surveymonkey" {
+                    check(try await js("""
+                        return fixture.email.type === 'hidden' && fixture.email.value === user &&
+                            !fixture.password.value && fixture.action.disabled &&
+                            getComputedStyle(fixture.action).pointerEvents === 'none';
+                        """, ["user": user], page: true) as? Bool == true,
+                        "expected hidden username and disabled Log in before password lookup")
                 }
                 let stepID = try await proposal("username")
                 kind = ["doxy", "elementor"].contains(key) ? "login" : "password"
@@ -425,7 +458,11 @@
                     "return fixture.password?.value === secret && (!fixture.email || fixture.email.value === user)",
                     ["secret": password, "user": user], page: true) as? Bool == true, "password or account mismatch"
             )
-            if key == "shutterstock-username" {
+            if key == "surveymonkey" {
+                check(try await js("""
+                    return !fixture.action.disabled && getComputedStyle(fixture.action).pointerEvents !== 'none';
+                    """, page: true) as? Bool == true, "password input did not enable Log in")
+            } else if key == "shutterstock-username" {
                 check(try await js("""
                     return fixture.email.form.noValidate && fixture.email.validity.typeMismatch &&
                         fixture.email.form.matches(':invalid') && fixture.password.validity.valid;
@@ -478,8 +515,8 @@
                 saved.count == 1 && saved.first?.username == user && saved.first?.password == password
                     && saved.first?.history.isEmpty == true, "unexpected vault record")
             if accountReturn {
-                check(try vault.site(Self.landingOrigin).logins.isEmpty, "saved a login on the profile host")
-                check(try vault.safariSite(Self.landingOrigin).logins.isEmpty, "profile host can fill the login")
+                check(try vault.site(landingOrigin).logins.isEmpty, "saved a login on the profile host")
+                check(try vault.safariSite(landingOrigin).logins.isEmpty, "profile host can fill the login")
             }
         }
 
